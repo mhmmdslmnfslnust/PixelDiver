@@ -284,12 +284,16 @@ class MainWindow(QMainWindow):
             self.reduction_method_changed
         )
 
+        self.colour_count.currentTextChanged.connect(
+            self.update_preview
+        )
+
         self.resize_method.currentTextChanged.connect(
             self.update_preview
         )
 
         self.palette_checkbox.stateChanged.connect(
-            self.update_preview
+            self.palette_reduction_changed
         )
 
         self.palette_dropdown.currentTextChanged.connect(
@@ -420,27 +424,31 @@ class MainWindow(QMainWindow):
         self.update_preview()
 
     ######################################################
+
+    def palette_reduction_changed(self):
+
+        self.reduction_method_changed()
+
+    ######################################################
     def reduction_method_changed(self):
-
         automatic = (
-
             self.reduction_method.currentText()
-
             != ReductionMethod.CUSTOM_PALETTE
-
         )
 
+        enabled = self.palette_checkbox.isChecked()
+
+        self.reduction_method.setEnabled(enabled)
+
         self.palette_dropdown.setEnabled(
-
-            not automatic
-
+            enabled and not automatic
         )
 
         self.colour_count.setEnabled(
-
-            automatic
-
+            enabled and automatic
         )
+
+        self.dithering_checkbox.setEnabled(enabled)
 
         self.update_preview()
     ######################################################
@@ -523,12 +531,18 @@ class MainWindow(QMainWindow):
             if selected is not None:
                 palette = PaletteManager.rgb_list(selected)
 
+        width = self.width_slider.value()
+        height = self.height_slider.value()
+
         image = ImageProcessor.process(
-            image=self.document.original,
-            width=self.width_slider.value(),
-            height=self.height_slider.value(),
-            resize_method=self.resize_method.currentText(),
+            self.document.original,
+            width,
+            height,
+            self.resize_method.currentText(),
             palette=palette,
+            reduction_method=self.reduction_method.currentText(),
+            colour_count=int(self.colour_count.currentText()),
+            palette_reduction=self.palette_checkbox.isChecked(),
             dithering=self.dithering_checkbox.isChecked(),
             show_grid=self.grid_checkbox.isChecked(),
             cell_size=self.cell_size_slider.value(),
