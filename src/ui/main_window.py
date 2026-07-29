@@ -18,6 +18,7 @@ from models.image_document import ImageDocument
 
 from processing.processor import ImageProcessor
 from processing.palette import PaletteManager
+from processing.reduction_method import ReductionMethod
 from export.image_exporter import ImageExporter
 from ui.export_dialog import ExportDialog
 
@@ -138,6 +139,60 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.resize_method)
 
+        ####################################################
+        # COLOUR REDUCTION
+        ####################################################
+
+        controls.addSpacing(20)
+
+        controls.addWidget(QLabel("Colour Reduction"))
+
+        self.reduction_method = QComboBox()
+
+        self.reduction_method.addItems([
+
+            ReductionMethod.CUSTOM_PALETTE,
+
+            ReductionMethod.MEDIAN_CUT,
+
+            ReductionMethod.OCTREE
+
+        ])
+
+        controls.addWidget(self.reduction_method)
+
+        ####################################################
+        # NUMBER OF COLOURS
+        ####################################################
+
+        controls.addSpacing(15)
+
+        controls.addWidget(QLabel("Colours"))
+
+        self.colour_count = QComboBox()
+
+        self.colour_count.addItems([
+
+            "1",
+            "2",
+            "4",
+            "8",
+            "16",
+            "32",
+            "64",
+            "128",
+            "256"
+
+        ])
+
+        self.colour_count.setCurrentText("32")
+
+        self.colour_count.setEnabled(False)
+
+        controls.addWidget(self.colour_count)
+
+        controls.addStretch()
+
         ##################################################
         # Palette
         ##################################################
@@ -224,6 +279,10 @@ class MainWindow(QMainWindow):
 
         self.width_slider.valueChanged.connect(self.width_changed)
         self.height_slider.valueChanged.connect(self.height_changed)
+
+        self.reduction_method.currentTextChanged.connect(
+            self.reduction_method_changed
+        )
 
         self.resize_method.currentTextChanged.connect(
             self.update_preview
@@ -361,7 +420,30 @@ class MainWindow(QMainWindow):
         self.update_preview()
 
     ######################################################
+    def reduction_method_changed(self):
 
+        automatic = (
+
+            self.reduction_method.currentText()
+
+            != ReductionMethod.CUSTOM_PALETTE
+
+        )
+
+        self.palette_dropdown.setEnabled(
+
+            not automatic
+
+        )
+
+        self.colour_count.setEnabled(
+
+            automatic
+
+        )
+
+        self.update_preview()
+    ######################################################
     def height_changed(self, value):
 
         self.height_label.setText(str(value))
