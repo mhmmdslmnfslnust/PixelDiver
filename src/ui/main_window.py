@@ -18,6 +18,7 @@ from models.image_document import ImageDocument
 
 from processing.processor import ImageProcessor
 from processing.palette import PaletteManager
+from processing.reduction_method import ReductionMethod
 from export.image_exporter import ImageExporter
 from ui.export_dialog import ExportDialog
 
@@ -138,6 +139,60 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.resize_method)
 
+        ####################################################
+        # COLOUR REDUCTION
+        ####################################################
+
+        controls.addSpacing(20)
+
+        controls.addWidget(QLabel("Colour Reduction"))
+
+        self.reduction_method = QComboBox()
+
+        self.reduction_method.addItems([
+
+            ReductionMethod.CUSTOM_PALETTE,
+
+            ReductionMethod.MEDIAN_CUT,
+
+            ReductionMethod.OCTREE
+
+        ])
+
+        controls.addWidget(self.reduction_method)
+
+        ####################################################
+        # NUMBER OF COLOURS
+        ####################################################
+
+        controls.addSpacing(15)
+
+        controls.addWidget(QLabel("Colours"))
+
+        self.colour_count = QComboBox()
+
+        self.colour_count.addItems([
+
+            "1",
+            "2",
+            "4",
+            "8",
+            "16",
+            "32",
+            "64",
+            "128",
+            "256"
+
+        ])
+
+        self.colour_count.setCurrentText("32")
+
+        self.colour_count.setEnabled(False)
+
+        controls.addWidget(self.colour_count)
+
+        controls.addStretch()
+
         ##################################################
         # Palette
         ##################################################
@@ -225,12 +280,20 @@ class MainWindow(QMainWindow):
         self.width_slider.valueChanged.connect(self.width_changed)
         self.height_slider.valueChanged.connect(self.height_changed)
 
+        self.reduction_method.currentTextChanged.connect(
+            self.reduction_method_changed
+        )
+
+        self.colour_count.currentTextChanged.connect(
+            self.update_preview
+        )
+
         self.resize_method.currentTextChanged.connect(
             self.update_preview
         )
 
         self.palette_checkbox.stateChanged.connect(
-            self.update_preview
+            self.palette_reduction_changed
         )
 
         self.palette_dropdown.currentTextChanged.connect(
@@ -362,6 +425,33 @@ class MainWindow(QMainWindow):
 
     ######################################################
 
+    def palette_reduction_changed(self):
+
+        self.reduction_method_changed()
+
+    ######################################################
+    def reduction_method_changed(self):
+        automatic = (
+            self.reduction_method.currentText()
+            != ReductionMethod.CUSTOM_PALETTE
+        )
+
+        enabled = self.palette_checkbox.isChecked()
+
+        self.reduction_method.setEnabled(enabled)
+
+        self.palette_dropdown.setEnabled(
+            enabled and not automatic
+        )
+
+        self.colour_count.setEnabled(
+            enabled and automatic
+        )
+
+        self.dithering_checkbox.setEnabled(enabled)
+
+        self.update_preview()
+    ######################################################
     def height_changed(self, value):
 
         self.height_label.setText(str(value))
@@ -441,12 +531,18 @@ class MainWindow(QMainWindow):
             if selected is not None:
                 palette = PaletteManager.rgb_list(selected)
 
+        width = self.width_slider.value()
+        height = self.height_slider.value()
+
         image = ImageProcessor.process(
-            image=self.document.original,
-            width=self.width_slider.value(),
-            height=self.height_slider.value(),
-            resize_method=self.resize_method.currentText(),
+            self.document.original,
+            width,
+            height,
+            self.resize_method.currentText(),
             palette=palette,
+            reduction_method=self.reduction_method.currentText(),
+            colour_count=int(self.colour_count.currentText()),
+            palette_reduction=self.palette_checkbox.isChecked(),
             dithering=self.dithering_checkbox.isChecked(),
             show_grid=self.grid_checkbox.isChecked(),
             cell_size=self.cell_size_slider.value(),
