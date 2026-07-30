@@ -2,25 +2,19 @@
 
 PixelDiver is a desktop application for converting images into pixel art.
 
-It was originally created to help convert images into a form that could be drawn on paper using colored pencils, but the application is also intended to be useful for anyone interested in creating pixelated digital artwork.
+Originally created to help convert images into artwork that could be recreated with colored pencils on paper, PixelDiver has grown into a general-purpose pixel art conversion tool for artists, hobbyists, and anyone interested in experimenting with image processing.
 
-The project focuses on keeping the workflow simple while allowing experimentation with different image processing techniques.
+The application focuses on providing a clean, lightweight workflow while exposing powerful options for resizing, color reduction, dithering, and exporting.
 
 ---
 
 ## Motivation
 
-Many existing pixelation tools are either too limited or designed for very specific workflows.
+Many existing pixelation tools are either overly simplified or designed around a single workflow.
 
-The goal of PixelDiver is to provide a lightweight application where users can experiment with:
+PixelDiver aims to provide a flexible environment where users can experiment with different processing techniques and compare their results without unnecessary complexity.
 
-* Image resizing
-* Color reduction
-* Custom color palettes
-* Dithering
-* Pixel-perfect exports
-
-while keeping the interface clean and easy to understand.
+Whether you're preparing artwork for printing, recreating an image with colored pencils, or simply creating pixel art, PixelDiver is designed to make experimentation straightforward.
 
 ---
 
@@ -28,79 +22,107 @@ while keeping the interface clean and easy to understand.
 
 * Load common image formats.
 * Resize images to custom pixel dimensions.
-* Maintain the original aspect ratio.
-* Multiple resize algorithms.
-* Reduce images to custom color palettes.
-* Optional Floyd–Steinberg dithering.
+* Preserve the original aspect ratio.
+* Multiple image resizing algorithms.
+* Automatic color reduction using:
+
+  * Median Cut
+  * Octree
+* Reduce images using custom color palettes.
 * Load palettes from CSV files.
 * Reload palettes without restarting the application.
+* Optional Floyd–Steinberg dithering.
+* Optional grid overlay for drawing or tracing artwork.
 * Pixel-perfect image export with configurable scaling.
-* Experimental grid rendering.
+* Command-line support for opening images directly.
+* Drag-and-drop support for opening images.
 
 ---
 
-## Palette Support
+## Color Reduction
 
-PixelDiver loads palettes from CSV files.
+PixelDiver supports two different color reduction workflows.
 
-This makes it easy to:
+### Automatic Reduction
+
+Generate an optimized palette directly from the source image using one of the built-in algorithms:
+
+* Median Cut
+* Octree
+
+This is useful when you simply want to reduce the number of colors while preserving as much visual information as possible.
+
+### Custom Palettes
+
+Load your own CSV palette to restrict the image to specific colors.
+
+This allows you to:
 
 * create your own palettes,
 * edit existing palettes,
 * experiment with different color sets,
-* use real colored pencil palettes.
+* match real-world colored pencil collections,
+* maintain a consistent visual style across multiple images.
 
 ---
 
 ## Export
 
-Images can be exported using different scale factors.
+Images can be exported using configurable scaling factors.
 
-Scaling enlarges every pixel into a larger square without introducing new colors, making the exported image suitable for viewing, sharing, or printing.
+Scaling enlarges each pixel into a larger square without introducing additional colors, making the exported image suitable for:
+
+* printing,
+* sharing,
+* reference artwork,
+* pixel-perfect viewing.
 
 ---
 
-## Experiment!
+## Experiment
 
-PixelDiver is intended to be a tool for experimentation.
+PixelDiver is designed as a tool for experimentation.
 
 Try different combinations of:
 
 * resize algorithms,
-* palettes,
+* automatic color reduction methods,
+* custom palettes,
 * dithering,
 * output resolutions,
+* export scales,
 
-and compare the results yourself.
+and compare the results.
 
-Different images often benefit from different settings, so there is no single "best" configuration.
+Different images often benefit from different processing pipelines, so there is rarely a single "best" configuration.
 
 ---
 
-## Caution
+## Grid Overlay
 
-The **Grid Pixel Size** option does **not** control the size of the exported image.
+The **Grid Pixel Size** option does **not** control the exported image size.
 
-Instead, it controls the thickness (or spacing) of the optional grid overlay.
+Instead, it controls the spacing of the optional grid overlay that can be drawn over the processed image.
 
 For example:
 
-* **5 px** → thicker, more visible grid (approximately one grid line every 5 pixels)
-* **40 px** → thinner, less noticeable grid (approximately one grid line every 40 pixels)
+* **5 px** → dense, highly visible grid
+* **40 px** → wider, less noticeable grid
 
-The actual dimensions of the exported image are controlled by the **Export Scale** option in the Export dialog.
+The final output dimensions are determined by the **Export Scale** selected during export.
 
 ---
 
 ## Future Ideas
 
-Some planned ideas include:
+Some ideas currently being explored include:
 
-* Automatic palette generation
-* Improved color matching algorithms
-* Additional dithering methods
-* Better palette management
+* Automatic palette generation improvements
+* Additional color reduction techniques
+* More dithering algorithms
+* Better palette management tools
 * Improved printing workflow
+* Export templates for printable pixel art
 * General image quality improvements
 
 These ideas are experimental and may change as the project evolves.
@@ -109,6 +131,6 @@ These ideas are experimental and may change as the project evolves.
 
 ## Feedback
 
-If you find a bug, discover an interesting combination of settings, or have ideas for improving the image quality, feel free to share your findings.
+Bug reports, feature suggestions, and image comparisons are always welcome.
 
-Experimentation and comparison are an important part of the project.
+If you discover an interesting combination of settings or a workflow that produces particularly good results, feel free to share it. PixelDiver is built around experimentation, and community feedback helps shape future improvements.
