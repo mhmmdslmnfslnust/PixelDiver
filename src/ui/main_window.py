@@ -25,7 +25,7 @@ from ui.export_dialog import ExportDialog
 
 class MainWindow(QMainWindow):
 
-    def __init__(self):
+    def __init__(self, image_path=None):  # <--- Added image_path here
         super().__init__()
 
         self.document = ImageDocument()
@@ -43,6 +43,46 @@ class MainWindow(QMainWindow):
         self.load_palettes()
 
         self.statusBar().showMessage("Ready")
+
+        # Automatically load the file if one was dragged onto the shortcut
+        if image_path:
+            self.load_file_directly(image_path)
+
+    def load_file_directly(self, file_path):
+        """Bypasses the open file dialog window and loads an image on startup."""
+        try:
+            # 1. Load the image into the document model
+            self.document.load(file_path)
+
+            # 2. Update the viewer layout using the string path
+            self.original_label.set_image(file_path)
+
+            # 3. Calculate dimension and aspect ratios
+            width, height = self.document.original.size
+            self.aspect_ratio = width / height
+
+            # 4. Synchronize sidebar sliders without looping signals
+            self.width_slider.blockSignals(True)
+            self.height_slider.blockSignals(True)
+
+            self.width_slider.setValue(min(width, 300))
+            self.height_slider.setValue(min(height, 300))
+
+            self.width_slider.blockSignals(False)
+            self.height_slider.blockSignals(False)
+
+            # 5. Refresh UI text elements and final preview rendering
+            self.width_label.setText(str(self.width_slider.value()))
+            self.height_label.setText(str(self.height_slider.value()))
+
+            self.update_preview()
+
+            self.statusBar().showMessage(
+                f"Loaded on startup: {file_path} ({width} × {height})"
+            )
+        except Exception as e:
+            self.statusBar().showMessage(f"Failed to load image on startup: {str(e)}")
+
 
     ######################################################
 
