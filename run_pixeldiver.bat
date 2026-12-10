@@ -1,3 +1,3 @@
 @echo off
-cd /d "C:\~ Data\GitHub\PixelDiver"
+cd /d "%~dp0"
 python src\main.py %*

@@ -1,13 +1,17 @@
-from PySide6.QtCore import Qt
+import os
+
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QWidget,
     QVBoxLayout,
     QSlider,
+    QSpinBox,
     QComboBox,
     QCheckBox,
     QDialog,
@@ -23,66 +27,134 @@ from export.image_exporter import ImageExporter
 from ui.export_dialog import ExportDialog
 
 
+# How long to wait, after the last control change, before the preview is
+# actually reprocessed. Keeps dragging a slider from re-running the whole
+# pipeline on every single intermediate value.
+PREVIEW_DEBOUNCE_MS = 120
+
+IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
+
+ABOUT_TEXT = """\
+<h3>PixelDiver</h3>
+<p>Turn any photo into pixel art, with a workflow built for both digital
+pixel art and real-world recreation (colored pencils, beads, etc.).</p>
+
+<p><b>1. Open an image</b> &mdash; use File &gt; Open Image, drag an image
+file onto this window, or launch PixelDiver with a file as an argument.</p>
+
+<p><b>2. Resize</b> &mdash; set the output size in pixels with the Width
+and Height controls (lock the aspect ratio to resize proportionally), and
+choose a resize algorithm. Nearest looks blocky and retro; Lanczos looks
+the smoothest.</p>
+
+<p><b>3. Reduce colors</b> &mdash; enable palette reduction, then either
+pick a custom palette (loaded from CSV files in the <i>palettes</i>
+folder) to restrict the image to a specific set of colors, or choose an
+automatic method (Median Cut / Octree) and a target color count to let
+PixelDiver pick colors for you.</p>
+
+<p><b>4. Optional extras</b> &mdash; Floyd&ndash;Steinberg dithering adds
+texture that can make low color counts look smoother. The grid overlay
+draws gridlines over each pixel, handy if you're tracing the result by
+hand.</p>
+
+<p><b>5. Export</b> &mdash; File &gt; Export Image lets you scale the
+result up (each pixel becomes an NxN block) before saving, so you get a
+crisp, pixel-perfect file suitable for printing or sharing.</p>
+"""
+
+
 class MainWindow(QMainWindow):
 
-    def __init__(self, image_path=None):  # <--- Added image_path here
+    def __init__(self, image_path=None):
         super().__init__()
 
         self.document = ImageDocument()
 
-        self.palette_manager = PaletteManager()     
+        self.palette_manager = PaletteManager()
 
         self.aspect_ratio = 1.0
 
-        self.setWindowTitle("Diver")
+        self.setWindowTitle("PixelDiver")
         self.resize(1400, 750)
+        self.setAcceptDrops(True)
+
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._render_preview)
 
         self._create_menu()
         self._create_layout()
 
         self.load_palettes()
 
-        self.statusBar().showMessage("Ready")
+        self.statusBar().showMessage(
+            "Ready - open an image to begin (File > Open, or drag a file in)"
+        )
 
         # Automatically load the file if one was dragged onto the shortcut
+        # or passed on the command line.
         if image_path:
             self.load_file_directly(image_path)
 
+    ######################################################
+    # Drag and drop
+    ######################################################
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+
+        if not urls:
+            return
+
+        path = urls[0].toLocalFile()
+
+        if path:
+            self.load_file_directly(path)
+
+    ######################################################
+
     def load_file_directly(self, file_path):
-        """Bypasses the open file dialog window and loads an image on startup."""
+        """Loads an image without going through the Open File dialog."""
+
+        if not os.path.exists(file_path):
+            self.statusBar().showMessage(f"File not found: {file_path}")
+            return
+
         try:
-            # 1. Load the image into the document model
             self.document.load(file_path)
-
-            # 2. Update the viewer layout using the string path
-            self.original_label.set_image(file_path)
-
-            # 3. Calculate dimension and aspect ratios
-            width, height = self.document.original.size
-            self.aspect_ratio = width / height
-
-            # 4. Synchronize sidebar sliders without looping signals
-            self.width_slider.blockSignals(True)
-            self.height_slider.blockSignals(True)
-
-            self.width_slider.setValue(min(width, 300))
-            self.height_slider.setValue(min(height, 300))
-
-            self.width_slider.blockSignals(False)
-            self.height_slider.blockSignals(False)
-
-            # 5. Refresh UI text elements and final preview rendering
-            self.width_label.setText(str(self.width_slider.value()))
-            self.height_label.setText(str(self.height_slider.value()))
-
-            self.update_preview()
-
-            self.statusBar().showMessage(
-                f"Loaded on startup: {file_path} ({width} × {height})"
-            )
         except Exception as e:
-            self.statusBar().showMessage(f"Failed to load image on startup: {str(e)}")
+            self._show_load_error(file_path, e)
+            return
 
+        self.original_label.set_image(file_path)
+
+        width, height = self.document.original.size
+        self.aspect_ratio = width / height
+
+        self._set_dimensions(*self._fit_to_canvas(width, height))
+
+        self.statusBar().showMessage(
+            f"Loaded: {file_path} ({width} x {height})"
+        )
+
+    ######################################################
+
+    def _show_load_error(self, file_path, error):
+
+        QMessageBox.warning(
+            self,
+            "Could not open image",
+            f"PixelDiver could not open this file:\n\n{file_path}\n\n"
+            f"({error})",
+        )
+
+        self.statusBar().showMessage(f"Failed to load image: {file_path}")
 
     ######################################################
 
@@ -90,31 +162,44 @@ class MainWindow(QMainWindow):
 
         file_menu = self.menuBar().addMenu("File")
         palette_menu = self.menuBar().addMenu("Palette")
+        help_menu = self.menuBar().addMenu("Help")
 
         open_action = QAction("Open Image...", self)
+        open_action.setToolTip("Open an image to convert into pixel art.")
         open_action.triggered.connect(self.open_image)
 
         exit_action = QAction("Exit", self)
         exit_action.triggered.connect(self.close)
 
         export_action = QAction("Export Image...", self)
-        reload_palette_action = QAction(
-            "Reload Palettes",
-            self
+        export_action.setToolTip(
+            "Save the processed preview, optionally scaled up."
         )
 
-        reload_palette_action.triggered.connect(
-            self.reload_palettes
+        reload_palette_action = QAction("Reload Palettes", self)
+        reload_palette_action.setToolTip(
+            "Re-read every CSV file in the 'palettes' folder, "
+            "picking up any you've added or edited."
         )
+
+        about_action = QAction("About PixelDiver", self)
+        about_action.triggered.connect(self.show_about)
+
+        reload_palette_action.triggered.connect(self.reload_palettes)
         export_action.triggered.connect(self.export_image)
 
         file_menu.addAction(open_action)
         file_menu.addAction(export_action)
-        palette_menu.addAction(
-            reload_palette_action
-        )
+        palette_menu.addAction(reload_palette_action)
         file_menu.addSeparator()
         file_menu.addAction(exit_action)
+        help_menu.addAction(about_action)
+
+    ######################################################
+
+    def show_about(self):
+
+        QMessageBox.information(self, "About PixelDiver", ABOUT_TEXT)
 
     ######################################################
 
@@ -135,32 +220,51 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(QLabel("Width"))
 
+        width_row = QHBoxLayout()
+
         self.width_slider = QSlider(Qt.Horizontal)
         self.width_slider.setRange(5, 300)
         self.width_slider.setValue(50)
 
-        self.width_label = QLabel("50")
+        self.width_spin = QSpinBox()
+        self.width_spin.setRange(5, 300)
+        self.width_spin.setValue(50)
+        self.width_spin.setSuffix(" px")
+        self.width_spin.setToolTip("Output width, in pixels.")
 
-        controls.addWidget(self.width_slider)
-        controls.addWidget(self.width_label)
+        width_row.addWidget(self.width_slider)
+        width_row.addWidget(self.width_spin)
+
+        controls.addLayout(width_row)
 
         controls.addSpacing(15)
 
         controls.addWidget(QLabel("Height"))
 
+        height_row = QHBoxLayout()
+
         self.height_slider = QSlider(Qt.Horizontal)
         self.height_slider.setRange(5, 300)
         self.height_slider.setValue(50)
 
-        self.height_label = QLabel("50")
+        self.height_spin = QSpinBox()
+        self.height_spin.setRange(5, 300)
+        self.height_spin.setValue(50)
+        self.height_spin.setSuffix(" px")
+        self.height_spin.setToolTip("Output height, in pixels.")
 
-        controls.addWidget(self.height_slider)
-        controls.addWidget(self.height_label)
+        height_row.addWidget(self.height_slider)
+        height_row.addWidget(self.height_spin)
+
+        controls.addLayout(height_row)
 
         controls.addSpacing(20)
 
         self.lock_ratio = QCheckBox("Lock Aspect Ratio")
         self.lock_ratio.setChecked(True)
+        self.lock_ratio.setToolTip(
+            "Keep width and height proportional to the original image."
+        )
 
         controls.addWidget(self.lock_ratio)
 
@@ -176,6 +280,11 @@ class MainWindow(QMainWindow):
             "Bicubic",
             "Lanczos"
         ])
+
+        self.resize_method.setToolTip(
+            "How pixels are blended when resizing.\n"
+            "Nearest: blocky/retro. Lanczos: smoothest."
+        )
 
         controls.addWidget(self.resize_method)
 
@@ -198,6 +307,11 @@ class MainWindow(QMainWindow):
             ReductionMethod.OCTREE
 
         ])
+
+        self.reduction_method.setToolTip(
+            "Custom Palette: restrict colors to a chosen palette.\n"
+            "Median Cut / Octree: automatically pick colors from the image."
+        )
 
         controls.addWidget(self.reduction_method)
 
@@ -229,6 +343,10 @@ class MainWindow(QMainWindow):
 
         self.colour_count.setEnabled(False)
 
+        self.colour_count.setToolTip(
+            "Target number of colors for automatic reduction."
+        )
+
         controls.addWidget(self.colour_count)
 
         controls.addStretch()
@@ -242,10 +360,17 @@ class MainWindow(QMainWindow):
         self.palette_checkbox = QCheckBox(
             "Enable Palette Reduction"
         )
+        self.palette_checkbox.setToolTip(
+            "Reduce the image to a limited set of colors, either a "
+            "custom palette or an automatically generated one."
+        )
 
         controls.addWidget(self.palette_checkbox)
 
         self.palette_dropdown = QComboBox()
+        self.palette_dropdown.setToolTip(
+            "Palette loaded from a CSV file in the 'palettes' folder."
+        )
 
         controls.addWidget(self.palette_dropdown)
 
@@ -256,10 +381,12 @@ class MainWindow(QMainWindow):
         self.dithering_checkbox = QCheckBox(
             "Enable Floyd-Steinberg Dithering"
         )
+        self.dithering_checkbox.setToolTip(
+            "Scatter color error between neighboring pixels, which can "
+            "make low color counts look smoother (at the cost of speed)."
+        )
 
         controls.addWidget(self.dithering_checkbox)
-
-        ##################################################
 
         ##################################################
         # Grid
@@ -270,6 +397,10 @@ class MainWindow(QMainWindow):
         controls.addWidget(QLabel("Grid"))
 
         self.grid_checkbox = QCheckBox("Show Grid")
+        self.grid_checkbox.setToolTip(
+            "Draw gridlines around each pixel - useful when tracing "
+            "the result by hand."
+        )
 
         controls.addWidget(self.grid_checkbox)
 
@@ -281,6 +412,10 @@ class MainWindow(QMainWindow):
 
         self.cell_size_slider.setRange(5, 40)
         self.cell_size_slider.setValue(20)
+        self.cell_size_slider.setToolTip(
+            "Grid spacing in pixels. This does not affect export size - "
+            "that is set in the Export dialog."
+        )
 
         controls.addWidget(self.cell_size_slider)
 
@@ -291,7 +426,7 @@ class MainWindow(QMainWindow):
         controls.addStretch()
 
         sidebar = QWidget()
-        sidebar.setMaximumWidth(250)
+        sidebar.setMaximumWidth(260)
         sidebar.setLayout(controls)
 
         ##################################################
@@ -317,8 +452,11 @@ class MainWindow(QMainWindow):
         # Signals
         ##################################################
 
-        self.width_slider.valueChanged.connect(self.width_changed)
-        self.height_slider.valueChanged.connect(self.height_changed)
+        self.width_slider.valueChanged.connect(self._width_changed)
+        self.width_spin.valueChanged.connect(self._width_changed)
+
+        self.height_slider.valueChanged.connect(self._height_changed)
+        self.height_spin.valueChanged.connect(self._height_changed)
 
         self.reduction_method.currentTextChanged.connect(
             self.reduction_method_changed
@@ -353,6 +491,97 @@ class MainWindow(QMainWindow):
         )
 
     ######################################################
+    # Width / height - slider and spin box stay in sync, and
+    # optionally cascade to the other dimension when the aspect
+    # ratio is locked.
+    ######################################################
+
+    @staticmethod
+    def _fit_to_canvas(width, height, max_size=300):
+        """Scales (width, height) down to fit within max_size on both
+        sides, preserving aspect ratio (never upscales)."""
+
+        scale = min(1.0, max_size / width, max_size / height)
+
+        return (
+            max(5, round(width * scale)),
+            max(5, round(height * scale)),
+        )
+
+    ######################################################
+
+    def _set_dimensions(self, width, height):
+        """Sets both dimensions directly (e.g. on image load), with no
+        aspect-ratio cascading, then refreshes the preview immediately."""
+
+        for widget in (
+            self.width_slider, self.width_spin,
+            self.height_slider, self.height_spin,
+        ):
+            widget.blockSignals(True)
+
+        self.width_slider.setValue(width)
+        self.width_spin.setValue(width)
+        self.height_slider.setValue(height)
+        self.height_spin.setValue(height)
+
+        for widget in (
+            self.width_slider, self.width_spin,
+            self.height_slider, self.height_spin,
+        ):
+            widget.blockSignals(False)
+
+        self._render_preview()
+
+    ######################################################
+
+    def _width_changed(self, value):
+
+        self.width_slider.blockSignals(True)
+        self.width_spin.blockSignals(True)
+        self.width_slider.setValue(value)
+        self.width_spin.setValue(value)
+        self.width_slider.blockSignals(False)
+        self.width_spin.blockSignals(False)
+
+        if self.lock_ratio.isChecked():
+
+            height = max(5, min(round(value / self.aspect_ratio), 300))
+
+            self.height_slider.blockSignals(True)
+            self.height_spin.blockSignals(True)
+            self.height_slider.setValue(height)
+            self.height_spin.setValue(height)
+            self.height_slider.blockSignals(False)
+            self.height_spin.blockSignals(False)
+
+        self.update_preview()
+
+    ######################################################
+
+    def _height_changed(self, value):
+
+        self.height_slider.blockSignals(True)
+        self.height_spin.blockSignals(True)
+        self.height_slider.setValue(value)
+        self.height_spin.setValue(value)
+        self.height_slider.blockSignals(False)
+        self.height_spin.blockSignals(False)
+
+        if self.lock_ratio.isChecked():
+
+            width = max(5, min(round(value * self.aspect_ratio), 300))
+
+            self.width_slider.blockSignals(True)
+            self.width_spin.blockSignals(True)
+            self.width_slider.setValue(width)
+            self.width_spin.setValue(width)
+            self.width_slider.blockSignals(False)
+            self.width_spin.blockSignals(False)
+
+        self.update_preview()
+
+    ######################################################
     def load_palettes(self):
 
         self.palette_dropdown.blockSignals(True)
@@ -363,25 +592,22 @@ class MainWindow(QMainWindow):
 
         self.palette_manager.palettes.clear()
 
-        import os
-
         palette_folder = "palettes"
 
-        if not os.path.isdir(palette_folder):
-            return
+        if os.path.isdir(palette_folder):
 
-        for filename in sorted(os.listdir(palette_folder)):
+            for filename in sorted(os.listdir(palette_folder)):
 
-            if filename.endswith(".csv"):
+                if filename.endswith(".csv"):
 
-                path = os.path.join(
-                    palette_folder,
-                    filename
-                )
+                    path = os.path.join(palette_folder, filename)
 
-                self.palette_manager.load(path)
-        current = self.palette_dropdown.currentText()
-        self.palette_dropdown.clear()
+                    try:
+                        self.palette_manager.load(path)
+                    except Exception as e:
+                        self.statusBar().showMessage(
+                            f"Skipped invalid palette '{filename}': {e}"
+                        )
 
         for name in self.palette_manager.names():
 
@@ -392,7 +618,24 @@ class MainWindow(QMainWindow):
         if index >= 0:
             self.palette_dropdown.setCurrentIndex(index)
 
+        has_palettes = bool(self.palette_manager.names())
+
+        self.palette_dropdown.setEnabled(has_palettes)
+
+        if not has_palettes:
+            self.palette_checkbox.setChecked(False)
+
+        self.palette_checkbox.setEnabled(has_palettes)
+
+        self.palette_checkbox.setToolTip(
+            "Reduce the image to a limited set of colors."
+            if has_palettes else
+            "No palettes found. Add a CSV file to the 'palettes' folder, "
+            "then use Palette > Reload Palettes."
+        )
+
         self.palette_dropdown.blockSignals(False)
+
     ######################################################
     def reload_palettes(self):
 
@@ -401,8 +644,9 @@ class MainWindow(QMainWindow):
         self.update_preview()
 
         self.statusBar().showMessage(
-            "Palettes reloaded."
+            f"Palettes reloaded ({len(self.palette_manager.names())} found)."
         )
+
     ######################################################
 
     def open_image(self):
@@ -411,13 +655,17 @@ class MainWindow(QMainWindow):
             self,
             "Open Image",
             "",
-            "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
+            IMAGE_FILE_FILTER
         )
 
         if not filename:
             return
 
-        self.document.load(filename)
+        try:
+            self.document.load(filename)
+        except Exception as e:
+            self._show_load_error(filename, e)
+            return
 
         self.original_label.set_image(filename)
 
@@ -425,43 +673,11 @@ class MainWindow(QMainWindow):
 
         self.aspect_ratio = width / height
 
-        self.width_slider.blockSignals(True)
-        self.height_slider.blockSignals(True)
-
-        self.width_slider.setValue(min(width, 300))
-        self.height_slider.setValue(min(height, 300))
-
-        self.width_slider.blockSignals(False)
-        self.height_slider.blockSignals(False)
-
-        self.width_label.setText(str(self.width_slider.value()))
-        self.height_label.setText(str(self.height_slider.value()))
-
-        self.update_preview()
+        self._set_dimensions(*self._fit_to_canvas(width, height))
 
         self.statusBar().showMessage(
-            f"{filename} ({width} × {height})"
+            f"{filename} ({width} x {height})"
         )
-
-    ######################################################
-
-    def width_changed(self, value):
-
-        self.width_label.setText(str(value))
-
-        if self.lock_ratio.isChecked():
-
-            h = round(value / self.aspect_ratio)
-
-            self.height_slider.blockSignals(True)
-            self.height_slider.setValue(max(5, min(h, 300)))
-            self.height_slider.blockSignals(False)
-
-            self.height_label.setText(
-                str(self.height_slider.value())
-            )
-
-        self.update_preview()
 
     ######################################################
 
@@ -481,7 +697,9 @@ class MainWindow(QMainWindow):
         self.reduction_method.setEnabled(enabled)
 
         self.palette_dropdown.setEnabled(
-            enabled and not automatic
+            enabled
+            and not automatic
+            and bool(self.palette_manager.names())
         )
 
         self.colour_count.setEnabled(
@@ -491,38 +709,23 @@ class MainWindow(QMainWindow):
         self.dithering_checkbox.setEnabled(enabled)
 
         self.update_preview()
-    ######################################################
-    def height_changed(self, value):
-
-        self.height_label.setText(str(value))
-
-        if self.lock_ratio.isChecked():
-
-            w = round(value * self.aspect_ratio)
-
-            self.width_slider.blockSignals(True)
-            self.width_slider.setValue(max(5, min(w, 300)))
-            self.width_slider.blockSignals(False)
-
-            self.width_label.setText(
-                str(self.width_slider.value())
-            )
-
-        self.update_preview()
 
     ######################################################
-    
+
     def cell_size_changed(self, value):
 
         self.cell_size_label.setText(f"{value} px")
 
         self.update_preview()
-    
+
     ######################################################
-    
+
     def export_image(self):
 
         if self.document.processed is None:
+            self.statusBar().showMessage(
+                "Nothing to export yet - open an image first."
+            )
             return
 
         dialog = ExportDialog(self)
@@ -540,19 +743,36 @@ class MainWindow(QMainWindow):
         if not filename:
             return
 
-        ImageExporter.save(
-            self.document.processed,
-            filename,
-            scale=dialog.scale()
-        )
+        try:
+            ImageExporter.save(
+                self.document.processed,
+                filename,
+                scale=dialog.scale()
+            )
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                "Export failed",
+                f"Could not save the image:\n\n{filename}\n\n({e})",
+            )
+            return
 
         self.statusBar().showMessage(
             f"Exported: {filename}"
-        )   
-        
+        )
+
+    ######################################################
+    # Preview
     ######################################################
 
-    def update_preview(self):
+    def update_preview(self, *_):
+        """Schedules a (debounced) preview refresh."""
+
+        self._preview_timer.start(PREVIEW_DEBOUNCE_MS)
+
+    ######################################################
+
+    def _render_preview(self):
 
         if self.document.original is None:
             return
@@ -574,19 +794,23 @@ class MainWindow(QMainWindow):
         width = self.width_slider.value()
         height = self.height_slider.value()
 
-        image = ImageProcessor.process(
-            self.document.original,
-            width,
-            height,
-            self.resize_method.currentText(),
-            palette=palette,
-            reduction_method=self.reduction_method.currentText(),
-            colour_count=int(self.colour_count.currentText()),
-            palette_reduction=self.palette_checkbox.isChecked(),
-            dithering=self.dithering_checkbox.isChecked(),
-            show_grid=self.grid_checkbox.isChecked(),
-            cell_size=self.cell_size_slider.value(),
-        )
+        try:
+            image = ImageProcessor.process(
+                self.document.original,
+                width,
+                height,
+                self.resize_method.currentText(),
+                palette=palette,
+                reduction_method=self.reduction_method.currentText(),
+                colour_count=int(self.colour_count.currentText()),
+                palette_reduction=self.palette_checkbox.isChecked(),
+                dithering=self.dithering_checkbox.isChecked(),
+                show_grid=self.grid_checkbox.isChecked(),
+                cell_size=self.cell_size_slider.value(),
+            )
+        except Exception as e:
+            self.statusBar().showMessage(f"Could not update preview: {e}")
+            return
 
         self.document.processed = image
 
