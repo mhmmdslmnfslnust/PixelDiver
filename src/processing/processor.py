@@ -1,4 +1,3 @@
-from processing import palette, palette, reduction_method
 from processing.resizer import ImageResizer
 from processing.grid_renderer import GridRenderer
 from processing.auto_palette import AutoPaletteGenerator

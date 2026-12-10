@@ -1,3 +1,4 @@
+import numpy as np
 from PIL import Image
 
 
@@ -51,23 +52,27 @@ class ColorQuantizer:
 
     @classmethod
     def _nearest_quantization(cls, image, palette):
-
-        output = Image.new("RGB", image.size)
+        """
+        Vectorized nearest-color lookup (squared Euclidean distance,
+        expanded so no (H, W, N, 3) tensor is ever built) instead of
+        a per-pixel Python loop over the whole palette.
+        """
 
         width, height = image.size
 
-        for y in range(height):
+        pixels = np.asarray(image, dtype=np.int32).reshape(-1, 3)
+        pal = np.asarray(palette, dtype=np.int32)
 
-            for x in range(width):
+        pixel_sq = np.sum(pixels ** 2, axis=1, keepdims=True)
+        pal_sq = np.sum(pal ** 2, axis=1)
+        cross = pixels @ pal.T
 
-                pixel = image.getpixel((x, y))
+        distances = pixel_sq - 2 * cross + pal_sq
+        indices = np.argmin(distances, axis=1)
 
-                output.putpixel(
-                    (x, y),
-                    cls.nearest_color(pixel, palette)
-                )
+        quantized = pal[indices].astype(np.uint8).reshape(height, width, 3)
 
-        return output
+        return Image.fromarray(quantized, "RGB")
 
     #######################################################
 
