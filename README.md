@@ -18,10 +18,46 @@ Whether you're preparing artwork for printing, recreating an image with colored 
 
 ---
 
+## Getting Started
+
+### Requirements
+
+* Python 3.10+
+* The packages listed in `requirements.txt` (PySide6, Pillow, numpy)
+
+### Installation
+
+```bash
+git clone https://github.com/mhmmdslmnfslnust/PixelDiver.git
+cd PixelDiver
+pip install -r requirements.txt
+```
+
+### Running
+
+```bash
+python src/main.py
+```
+
+You can also open an image directly from the command line, or by dragging
+a file onto the PixelDiver window:
+
+```bash
+python src/main.py path/to/image.png
+```
+
+On Windows, `run_pixeldiver.bat` does the same thing; on macOS/Linux, use
+`run_pixeldiver.sh`.
+
+The app's **Help > About PixelDiver** menu has a short walkthrough of the
+workflow below if you'd rather learn it from inside the app.
+
+---
+
 ## Current Features
 
 * Load common image formats.
-* Resize images to custom pixel dimensions.
+* Resize images to custom pixel dimensions, via sliders or direct numeric input.
 * Preserve the original aspect ratio.
 * Multiple image resizing algorithms.
 * Automatic color reduction using:
@@ -134,3 +170,9 @@ These ideas are experimental and may change as the project evolves.
 Bug reports, feature suggestions, and image comparisons are always welcome.
 
 If you discover an interesting combination of settings or a workflow that produces particularly good results, feel free to share it. PixelDiver is built around experimentation, and community feedback helps shape future improvements.
+
+---
+
+## License
+
+PixelDiver is released under the [MIT License](LICENSE). You're free to use, modify, and redistribute it, including commercially, as long as the original copyright notice is kept.
