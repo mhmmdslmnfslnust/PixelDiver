@@ -4,6 +4,8 @@ A client-side, in-browser version of PixelDiver's full feature set: open an imag
 
 This is a sibling to the desktop app, not a replacement for it: both live in this one repository (`src/` for desktop, `web/` for this). The page loads instantly on a fast TypeScript reimplementation of the pipeline, then silently loads the desktop app's *actual* Python code in the background (via [Pyodide](https://pyodide.org), a Python runtime compiled to WebAssembly) and switches over to it automatically once it's ready - so results become byte-identical to the desktop app without the first paint ever waiting on a ~10-12MB one-time download. See "The Python engine" below, and `../docs/Decisions.md` for the full rationale.
 
+**[See it in action →](../docs/Demo.md#the-web-app)**
+
 ## Running it locally
 
 ```
@@ -38,6 +40,10 @@ No environment variables, database, or backend of any kind are needed - everythi
 `public/pyWorker.js` runs that engine in a background Worker (so the page's main thread is never blocked while a slow dither loop runs, the same reason the desktop app has `RenderQueue`): it `importScripts()`s Pyodide from a CDN, `loadPackage(["numpy", "Pillow"])`, writes the synced `.py` files into Pyodide's in-memory filesystem, and imports `engine`. It's a plain static file rather than a Vite-bundled module, specifically so `importScripts` (only available to *classic* Workers) behaves identically in `dev` and `build`.
 
 `src/processing/pyEngine.ts` is the main-thread handle: `preloadPyEngine()` starts that Worker loading in the background the moment the app starts (never awaited, so it can't delay anything), and `isPyEngineReady()` tells the renderer in `app.ts` when it's safe to start routing frames through `processViaPython()` instead of the JS pipeline. Until then - and forever, if the download fails or the browser can't run WASM - the JS pipeline keeps working exactly as before.
+
+The grid overlay is always drawn by `gridRenderer.ts`, even when the Python engine is handling everything else: `grid_renderer.py` draws it with one `ImageDraw.rectangle()` call per source pixel in an interpreted Python loop, which is fine on native desktop CPython but, measured directly, took 30+ seconds under Pyodide for a modest working canvas - against a sub-second Canvas `drawImage()` scale plus a few hundred line strokes for the same result in JS. `app.ts`'s `renderViaPython()` always asks the Python engine for the pre-grid image and applies the overlay afterwards in JS, so the color/dithering fidelity is still exact while the grid itself stays fast regardless of which engine is active.
+
+Dithering itself has no such fix: Floyd-Steinberg and Atkinson are inherently sequential (each pixel's error depends on the last), so there's no vectorizing them away, and an interpreted per-pixel Python loop is measurably slower under Pyodide than the same loop in native CPython or in JS. At the working-canvas sizes this app actually encourages (real pixel art tends to live well under 256px wide) this stays well under a second; pushed to the 512×512 cap with dithering enabled it can take several seconds. The status bar says "Processing (exact desktop-match engine)..." for the duration, and nothing else in the UI blocks while it runs.
 
 ## What's different from the desktop app, and why
 

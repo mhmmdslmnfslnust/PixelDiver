@@ -65,3 +65,25 @@ Every panel is dockable: drag it, float it, resize it, or tab it together with a
 `File > Export Image` scales the result up by an exact integer factor before saving — each pixel becomes a crisp NxN block, so prints and shares stay pixel-perfect at any size.
 
 ![The export dialog, showing a 16x scale and the resulting final pixel dimensions](screenshots/08-export-dialog.png)
+
+---
+
+## The web app
+
+The same workflow, no install required, at [`web/`](../web/) (see its own [README](../web/README.md) for running it locally or deploying it). It carries the full feature set above - palettes, dithering, grid overlay, colour legend, Suggest Settings - plus its own light/dark theme, and quietly runs the desktop app's actual Python code in the background (via Pyodide) for results that match it exactly, rather than only approximating it.
+
+**Palette reduction and dithering** — the same PICO-8 palette, Floyd-Steinberg dithering, and perceptual (Oklab) matching as above, running in the browser:
+
+![The web app with a sunset image reduced to the PICO-8 palette with Floyd-Steinberg dithering](screenshots/web/01-palette-and-dithering.png)
+
+**Grid overlay**, for tracing the result by hand:
+
+![The web app's processed preview with a grid overlay enabled](screenshots/web/02-grid-overlay.png)
+
+**Colour legend**, listing the exact pixel count and percentage for each palette color used:
+
+![The web app's colour legend dialog](screenshots/web/03-color-legend.png)
+
+**Light theme** — the same workflow, switched with the sun/moon button in the top bar:
+
+![The web app in its light theme](screenshots/web/04-light-theme.png)

@@ -8,7 +8,7 @@ The application focuses on providing a clean, lightweight workflow while exposin
 
 **[See it in action: a visual tour with screenshots →](docs/Demo.md)**
 
-A browser version with the same feature set - no install required - lives in [`web/`](web/).
+A browser version with the same feature set - no install required - lives in [`web/`](web/), with its own light/dark theme and screenshots in the visual tour above.
 
 ---
 

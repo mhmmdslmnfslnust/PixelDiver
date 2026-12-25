@@ -7,6 +7,7 @@
 
 import { ColorSpace } from "../processing/colorSpace";
 import { computeUsage } from "../processing/colorStats";
+import { renderGrid } from "../processing/gridRenderer";
 import { loadBundledPalettes, loadPaletteFromFile, type Palette } from "../processing/palette";
 import { isPyEngineReady, preloadPyEngine, processViaPython } from "../processing/pyEngine";
 import { parseProject, serializeProject, downloadFile, type ProjectState } from "../processing/project";
@@ -69,6 +70,11 @@ function el<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
   if (!found) throw new Error(`Missing #${id}`);
   return found as T;
+}
+
+function toRgbaBuffer(canvas: HTMLCanvasElement): RgbaBuffer {
+  const ctx = canvas.getContext("2d")!;
+  return { data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
 }
 
 function decodeBase64PngToBuffer(base64: string): Promise<RgbaBuffer> {
@@ -369,6 +375,14 @@ export class App {
       ? (this.palettes.get(values.paletteName)?.colors.map((c) => ({ name: c.name, code: c.code, rgb: c.rgb })) ?? null)
       : null;
 
+    // The grid overlay is always requested as off here, even if the
+    // user has it enabled: Pillow's grid_renderer.py draws it with one
+    // rectangle per source pixel in an interpreted Python loop, which
+    // scales fine on desktop CPython but is minutes-slow under Pyodide
+    // for anything past a tiny canvas. gridRenderer.ts draws the same
+    // overlay with a single scaled drawImage() + a handful of line
+    // strokes, so it's applied here afterwards instead - same pixels,
+    // without the cost.
     const pyResult = await processViaPython(imageB64, {
       width: values.width,
       height: values.height,
@@ -378,15 +392,13 @@ export class App {
       colourCount: values.colourCount,
       ditherMethod: values.ditherMethod,
       colorSpace: values.perceptualMatching ? ColorSpace.OKLAB : ColorSpace.RGB,
-      showGrid: values.showGrid,
+      showGrid: false,
       cellSize: values.cellSize,
       paletteReduction: values.paletteReduction,
     });
 
-    const [buffer, preGridBuffer] = await Promise.all([
-      decodeBase64PngToBuffer(pyResult.imageB64),
-      decodeBase64PngToBuffer(pyResult.preGridImageB64),
-    ]);
+    const preGridBuffer = await decodeBase64PngToBuffer(pyResult.imageB64);
+    const buffer = values.showGrid ? toRgbaBuffer(renderGrid(preGridBuffer, values.cellSize)) : preGridBuffer;
 
     const paletteUsed: Palette | null = pyResult.paletteUsed
       ? {
