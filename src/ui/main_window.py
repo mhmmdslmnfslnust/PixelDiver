@@ -22,6 +22,7 @@ from ui.image_viewer import ImageViewer
 from ui.legend_dialog import ColorLegendDialog
 from ui.background_task import RenderQueue
 from models.image_document import ImageDocument
+from models import project as project_io
 
 from processing.processor import ImageProcessor
 from processing.palette import PaletteManager
@@ -162,6 +163,9 @@ class MainWindow(QMainWindow):
     def _last_export_dir(self):
         return self.settings.value("dirs/export", "")
 
+    def _last_project_dir(self):
+        return self.settings.value("dirs/project", "")
+
     ######################################################
 
     def closeEvent(self, event):
@@ -299,6 +303,21 @@ class MainWindow(QMainWindow):
         )
         legend_action.triggered.connect(self.show_color_legend)
 
+        save_project_action = QAction("Save Project...", self)
+        save_project_action.setShortcut("Ctrl+Shift+S")
+        save_project_action.setToolTip(
+            "Save every current setting (and a reference to the source "
+            "image) to a .diver file, so you can reproduce or share it."
+        )
+        save_project_action.triggered.connect(self.save_project)
+
+        load_project_action = QAction("Open Project...", self)
+        load_project_action.setShortcut("Ctrl+Shift+O")
+        load_project_action.setToolTip(
+            "Load a .diver file and re-open its image with its settings."
+        )
+        load_project_action.triggered.connect(self.load_project)
+
         about_action = QAction("About PixelDiver", self)
         about_action.triggered.connect(self.show_about)
 
@@ -307,6 +326,9 @@ class MainWindow(QMainWindow):
 
         file_menu.addAction(open_action)
         file_menu.addAction(export_action)
+        file_menu.addSeparator()
+        file_menu.addAction(save_project_action)
+        file_menu.addAction(load_project_action)
         palette_menu.addAction(reload_palette_action)
         view_menu.addAction(legend_action)
         file_menu.addSeparator()
@@ -930,6 +952,130 @@ class MainWindow(QMainWindow):
         self.cell_size_label.setText(f"{value} px")
 
         self.update_preview()
+
+    ######################################################
+    # Project save/load
+    ######################################################
+
+    def save_project(self):
+
+        if self.document.original is None or not self.document.filename:
+            self.statusBar().showMessage(
+                "Open an image before saving a project."
+            )
+            return
+
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Project",
+            os.path.join(self._last_project_dir(), "project.diver"),
+            "PixelDiver Project (*.diver)",
+        )
+
+        if not filename:
+            return
+
+        state = project_io.ProjectState(
+            image_path=os.path.abspath(self.document.filename),
+            width=self.width_slider.value(),
+            height=self.height_slider.value(),
+            lock_aspect_ratio=self.lock_ratio.isChecked(),
+            resize_method=self.resize_method.currentText(),
+            palette_reduction=self.palette_checkbox.isChecked(),
+            reduction_method=self.reduction_method.currentText(),
+            palette_name=self.palette_dropdown.currentText(),
+            colour_count=int(self.colour_count.currentText()),
+            perceptual_matching=self.perceptual_checkbox.isChecked(),
+            dither_method=self.dither_method.currentText(),
+            show_grid=self.grid_checkbox.isChecked(),
+            cell_size=self.cell_size_slider.value(),
+        )
+
+        try:
+            project_io.save(filename, state)
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                "Save failed",
+                f"Could not save the project:\n\n{filename}\n\n({e})",
+            )
+            return
+
+        self.settings.setValue("dirs/project", os.path.dirname(filename))
+        self.statusBar().showMessage(f"Project saved: {filename}")
+
+    ######################################################
+
+    def load_project(self):
+
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Project",
+            self._last_project_dir(),
+            "PixelDiver Project (*.diver)",
+        )
+
+        if not filename:
+            return
+
+        try:
+            state = project_io.load(filename)
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                "Load failed",
+                f"Could not load the project:\n\n{filename}\n\n({e})",
+            )
+            return
+
+        if not os.path.exists(state.image_path):
+            QMessageBox.warning(
+                self,
+                "Image not found",
+                "This project refers to an image that could not be "
+                f"found:\n\n{state.image_path}\n\nOpen the image manually, "
+                "then re-apply the project's settings yourself.",
+            )
+            return
+
+        self.settings.setValue("dirs/project", os.path.dirname(filename))
+
+        try:
+            self.document.load(state.image_path)
+        except Exception as e:
+            self._show_load_error(state.image_path, e)
+            return
+
+        self._render_generation += 1
+
+        self.original_label.set_image(state.image_path)
+
+        width, height = self.document.original.size
+        self.aspect_ratio = width / height
+
+        self.lock_ratio.setChecked(state.lock_aspect_ratio)
+        self.resize_method.setCurrentText(state.resize_method)
+
+        self._set_dimensions(state.width, state.height)
+
+        self.palette_checkbox.setChecked(state.palette_reduction)
+        self.reduction_method.setCurrentText(state.reduction_method)
+
+        palette_index = self.palette_dropdown.findText(state.palette_name)
+        if palette_index >= 0:
+            self.palette_dropdown.setCurrentIndex(palette_index)
+
+        self.colour_count.setCurrentText(str(state.colour_count))
+        self.perceptual_checkbox.setChecked(state.perceptual_matching)
+        self.dither_method.setCurrentText(state.dither_method)
+        self.grid_checkbox.setChecked(state.show_grid)
+        self.cell_size_slider.setValue(state.cell_size)
+
+        # Re-syncs every control's enabled state for the restored values,
+        # and schedules a render reflecting all of them together.
+        self.reduction_method_changed()
+
+        self.statusBar().showMessage(f"Project loaded: {filename}")
 
     ######################################################
 
