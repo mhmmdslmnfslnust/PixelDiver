@@ -1,22 +1,13 @@
 import os
+from dataclasses import asdict
 
 from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QBoxLayout,
-    QDockWidget,
     QFileDialog,
-    QGroupBox,
-    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
-    QWidget,
-    QVBoxLayout,
-    QSlider,
-    QSpinBox,
-    QComboBox,
-    QCheckBox,
     QDialog,
     QProgressDialog,
 )
@@ -25,13 +16,14 @@ from ui.image_viewer import ImageViewer
 from ui.legend_dialog import ColorLegendDialog
 from ui.background_task import RenderQueue
 from ui.layout import Layout
+from ui.controls_panel import ControlsPanel
+from ui.dock_layout import DockLayoutManager
 from ui.suggest_settings_dialog import SuggestSettingsDialog
 from models.image_document import ImageDocument
 from models import project as project_io
 
 from processing.processor import ImageProcessor
 from processing.palette import PaletteManager
-from processing.reduction_method import ReductionMethod
 from processing.dither_method import DitherMethod
 from processing.color_space import ColorSpace
 from processing.color_stats import compute_usage
@@ -49,33 +41,7 @@ PREVIEW_DEBOUNCE_MS = 120
 # (and building a table that large would be slow), so it's refused.
 MAX_LEGEND_COLORS = 512
 
-# The working canvas (the Width/Height controls, not the export scale) is
-# capped here rather than left unbounded. Rendering runs off the UI thread
-# now, so this is no longer about keeping the window from freezing - it's
-# about keeping a *live* preview, well, live: Floyd-Steinberg/Atkinson
-# dithering is an inherently sequential per-pixel loop, and benchmarks
-# show it scales roughly with pixel count squared (e.g. a 256-color
-# palette: ~3s at 300x300, ~12s at 500x500, ~65s at 1000x1000). 512 keeps
-# worst-case dithered renders in the "a few seconds, status bar says so"
-# range rather than the "watch a progress bar for a minute" range. This
-# limit is about the pixel-art grid you're designing, not your final
-# output size - export scale (File > Export Image) enlarges the result
-# afterwards without re-running the pipeline.
-MAX_CANVAS_SIZE = 512
-
 IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
-
-# Qt's own QWIDGETSIZE_MAX, used to clear a max-width/height constraint
-# set for one layout orientation when switching to another. Not exposed
-# by PySide6, so it's hardcoded here (it's a stable, documented value).
-QWIDGETSIZE_MAX = (1 << 24) - 1
-
-# Some Windows font/DPI combinations give QSpinBox and QComboBox a
-# default height too short for their own text (e.g. "50 px" or
-# "Nearest" rendering clipped at the top/bottom). Every such field in
-# the controls panel gets this minimum height explicitly rather than
-# trusting the platform style's size hint.
-FIELD_MIN_HEIGHT = 28
 
 ICON_PATH = asset_path("icon.png")
 
@@ -133,8 +99,6 @@ class MainWindow(QMainWindow):
         self.document = ImageDocument()
 
         self.palette_manager = PaletteManager()
-
-        self.aspect_ratio = 1.0
 
         self.settings = QSettings("PixelDiver", "PixelDiver")
 
@@ -194,9 +158,9 @@ class MainWindow(QMainWindow):
         last_palette = self.settings.value("palette/last_name", "")
 
         if last_palette:
-            index = self.palette_dropdown.findText(last_palette)
+            index = self.controls.palette_dropdown.findText(last_palette)
             if index >= 0:
-                self.palette_dropdown.setCurrentIndex(index)
+                self.controls.palette_dropdown.setCurrentIndex(index)
 
     ######################################################
 
@@ -215,9 +179,9 @@ class MainWindow(QMainWindow):
 
         self.settings.setValue("window/geometry", self.saveGeometry())
 
-        if self.palette_dropdown.currentText():
+        if self.controls.palette_dropdown.currentText():
             self.settings.setValue(
-                "palette/last_name", self.palette_dropdown.currentText()
+                "palette/last_name", self.controls.palette_dropdown.currentText()
             )
 
         # Bump the generation so a still-running render's result is
@@ -286,9 +250,10 @@ class MainWindow(QMainWindow):
         self.original_label.set_image(file_path)
 
         width, height = self.document.original.size
-        self.aspect_ratio = width / height
+        self.controls.aspect_ratio = width / height
 
-        self._set_dimensions(*self._fit_to_canvas(width, height))
+        self.controls.set_dimensions(*self.controls.fit_to_canvas(width, height))
+        self._render_preview()
 
         self.statusBar().showMessage(
             f"Loaded: {file_path} ({width} x {height})"
@@ -414,9 +379,9 @@ class MainWindow(QMainWindow):
             self._layout_actions[action] = name
 
         panels_menu = view_menu.addMenu("Panels")
-        panels_menu.addAction(self.controls_dock.toggleViewAction())
-        panels_menu.addAction(self.original_dock.toggleViewAction())
-        panels_menu.addAction(self.processed_dock.toggleViewAction())
+        panels_menu.addAction(self.dock_layout.controls_dock.toggleViewAction())
+        panels_menu.addAction(self.dock_layout.original_dock.toggleViewAction())
+        panels_menu.addAction(self.dock_layout.processed_dock.toggleViewAction())
 
         reset_layout_action = QAction("Reset Layout", self)
         reset_layout_action.setToolTip(
@@ -478,27 +443,9 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.Accepted or dialog.result_settings is None:
             return
 
-        settings = dialog.result_settings
-
-        self.resize_method.setCurrentText(settings["resize_method"])
-        self.palette_checkbox.setChecked(settings["palette_reduction"])
-        self.reduction_method.setCurrentText(settings["reduction_method"])
-
-        if settings["palette_name"]:
-            index = self.palette_dropdown.findText(settings["palette_name"])
-            if index >= 0:
-                self.palette_dropdown.setCurrentIndex(index)
-
-        self.colour_count.setCurrentText(str(settings["colour_count"]))
-        self.perceptual_checkbox.setChecked(settings["perceptual_matching"])
-        self.dither_method.setCurrentText(settings["dither_method"])
-        self.grid_checkbox.setChecked(settings["show_grid"])
-
-        self._set_dimensions(settings["width"], settings["height"])
-
-        # Re-syncs every control's enabled state for the new values, and
-        # schedules a render reflecting all of them together.
-        self.reduction_method_changed()
+        # set_values() applies every key present and schedules a render
+        # reflecting all of them together.
+        self.controls.set_values(dialog.result_settings)
 
         self.statusBar().showMessage("Suggested settings applied.")
 
@@ -506,9 +453,14 @@ class MainWindow(QMainWindow):
 
     def _create_layout(self):
 
-        self._build_controls_panel()
+        self.controls = ControlsPanel()
+        self.controls.changed.connect(self.update_preview)
+
         self._build_image_panels()
-        self._build_docks()
+
+        self.dock_layout = DockLayoutManager(
+            self, self.controls, self.original_label, self.processed_label
+        )
 
         self._drop_overlay = QLabel("Drop image to open", self)
         self._drop_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -520,338 +472,6 @@ class MainWindow(QMainWindow):
         """)
         self._drop_overlay.hide()
 
-        ##################################################
-        # Signals
-        ##################################################
-
-        self.width_slider.valueChanged.connect(self._width_changed)
-        self.width_spin.valueChanged.connect(self._width_changed)
-
-        self.height_slider.valueChanged.connect(self._height_changed)
-        self.height_spin.valueChanged.connect(self._height_changed)
-
-        self.reduction_method.currentTextChanged.connect(
-            self.reduction_method_changed
-        )
-
-        self.colour_count.currentTextChanged.connect(
-            self.update_preview
-        )
-
-        self.resize_method.currentTextChanged.connect(
-            self.update_preview
-        )
-
-        self.palette_checkbox.stateChanged.connect(
-            self.palette_reduction_changed
-        )
-
-        self.palette_dropdown.currentTextChanged.connect(
-            self.update_preview
-        )
-
-        self.perceptual_checkbox.stateChanged.connect(
-            self.update_preview
-        )
-
-        self.dither_method.currentTextChanged.connect(
-            self.update_preview
-        )
-
-        self.grid_checkbox.stateChanged.connect(
-            self.update_preview
-        )
-
-        self.cell_size_slider.valueChanged.connect(
-            self.cell_size_changed
-        )
-
-    ######################################################
-    # Controls panel: built from QGroupBox sections inside a QBoxLayout
-    # whose direction (top-to-bottom for a sidebar, left-to-right for a
-    # top bar) is switched per layout preset - see _set_controls_orientation.
-    ######################################################
-
-    def _build_controls_panel(self):
-
-        self._controls_box_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-
-        self._controls_box_layout.addWidget(self._build_resize_group())
-        self._controls_box_layout.addWidget(self._build_colour_group())
-        self._controls_box_layout.addWidget(self._build_dither_group())
-        self._controls_box_layout.addWidget(self._build_grid_group())
-        self._controls_box_layout.addStretch()
-
-        self.controls_panel = QWidget()
-        self.controls_panel.setLayout(self._controls_box_layout)
-
-        for field in (
-            self.controls_panel.findChildren(QSpinBox)
-            + self.controls_panel.findChildren(QComboBox)
-        ):
-            field.setMinimumHeight(FIELD_MIN_HEIGHT)
-
-    ######################################################
-
-    def _build_resize_group(self):
-
-        group = QGroupBox("Resize")
-        controls = QVBoxLayout()
-        group.setLayout(controls)
-
-        controls.addWidget(QLabel("Width"))
-
-        width_row = QHBoxLayout()
-
-        self.width_slider = QSlider(Qt.Horizontal)
-        self.width_slider.setRange(5, MAX_CANVAS_SIZE)
-        self.width_slider.setValue(50)
-
-        self.width_spin = QSpinBox()
-        self.width_spin.setRange(5, MAX_CANVAS_SIZE)
-        self.width_spin.setValue(50)
-        self.width_spin.setSuffix(" px")
-        self.width_spin.setToolTip("Output width, in pixels.")
-
-        width_row.addWidget(self.width_slider)
-        width_row.addWidget(self.width_spin)
-
-        controls.addLayout(width_row)
-
-        controls.addSpacing(15)
-
-        controls.addWidget(QLabel("Height"))
-
-        height_row = QHBoxLayout()
-
-        self.height_slider = QSlider(Qt.Horizontal)
-        self.height_slider.setRange(5, MAX_CANVAS_SIZE)
-        self.height_slider.setValue(50)
-
-        self.height_spin = QSpinBox()
-        self.height_spin.setRange(5, MAX_CANVAS_SIZE)
-        self.height_spin.setValue(50)
-        self.height_spin.setSuffix(" px")
-        self.height_spin.setToolTip("Output height, in pixels.")
-
-        height_row.addWidget(self.height_slider)
-        height_row.addWidget(self.height_spin)
-
-        controls.addLayout(height_row)
-
-        controls.addSpacing(20)
-
-        self.lock_ratio = QCheckBox("Lock Aspect Ratio")
-        self.lock_ratio.setChecked(True)
-        self.lock_ratio.setToolTip(
-            "Keep width and height proportional to the original image."
-        )
-
-        controls.addWidget(self.lock_ratio)
-
-        controls.addSpacing(20)
-
-        controls.addWidget(QLabel("Resize Method"))
-
-        self.resize_method = QComboBox()
-
-        self.resize_method.addItems([
-            "Nearest",
-            "Bilinear",
-            "Bicubic",
-            "Lanczos"
-        ])
-
-        self.resize_method.setToolTip(
-            "How pixels are blended when resizing.\n"
-            "Nearest: blocky/retro. Lanczos: smoothest."
-        )
-
-        controls.addWidget(self.resize_method)
-
-        controls.addStretch()
-
-        return group
-
-    ######################################################
-
-    def _build_colour_group(self):
-
-        group = QGroupBox("Colour Reduction")
-        controls = QVBoxLayout()
-        group.setLayout(controls)
-
-        self.reduction_method = QComboBox()
-
-        self.reduction_method.addItems([
-
-            ReductionMethod.CUSTOM_PALETTE,
-
-            ReductionMethod.MEDIAN_CUT,
-
-            ReductionMethod.OCTREE
-
-        ])
-
-        self.reduction_method.setToolTip(
-            "Custom Palette: restrict colors to a chosen palette.\n"
-            "Median Cut / Octree: automatically pick colors from the image."
-        )
-
-        controls.addWidget(self.reduction_method)
-
-        ####################################################
-        # NUMBER OF COLOURS
-        ####################################################
-
-        controls.addSpacing(15)
-
-        controls.addWidget(QLabel("Colours"))
-
-        self.colour_count = QComboBox()
-
-        self.colour_count.addItems([
-
-            "1",
-            "2",
-            "4",
-            "8",
-            "16",
-            "32",
-            "64",
-            "128",
-            "256"
-
-        ])
-
-        self.colour_count.setCurrentText("32")
-
-        self.colour_count.setEnabled(False)
-
-        self.colour_count.setToolTip(
-            "Target number of colors for automatic reduction."
-        )
-
-        controls.addWidget(self.colour_count)
-
-        controls.addSpacing(20)
-
-        self.palette_checkbox = QCheckBox(
-            "Enable Palette Reduction"
-        )
-        self.palette_checkbox.setToolTip(
-            "Reduce the image to a limited set of colors, either a "
-            "custom palette or an automatically generated one."
-        )
-
-        controls.addWidget(self.palette_checkbox)
-
-        self.palette_dropdown = QComboBox()
-        self.palette_dropdown.setToolTip(
-            "Palette loaded from a CSV file in the 'palettes' folder."
-        )
-
-        controls.addWidget(self.palette_dropdown)
-
-        self.perceptual_checkbox = QCheckBox(
-            "Perceptual Colour Matching (Oklab)"
-        )
-        self.perceptual_checkbox.setToolTip(
-            "Match colors by how different they look to the eye, not "
-            "just raw RGB distance. Usually a better match, a little "
-            "slower."
-        )
-
-        controls.addWidget(self.perceptual_checkbox)
-
-        controls.addStretch()
-
-        return group
-
-    ######################################################
-
-    def _build_dither_group(self):
-
-        group = QGroupBox("Dithering")
-        controls = QVBoxLayout()
-        group.setLayout(controls)
-
-        self.dither_method = QComboBox()
-        self.dither_method.addItems(list(DitherMethod.ALL))
-        self.dither_method.setToolTip(
-            "Floyd-Steinberg / Atkinson: scatter color error between "
-            "neighboring pixels.\n"
-            "Ordered (Bayer): a fixed repeating pattern instead - more "
-            "predictable, tiles cleanly."
-        )
-
-        controls.addWidget(self.dither_method)
-
-        controls.addStretch()
-
-        return group
-
-    ######################################################
-
-    def _build_grid_group(self):
-
-        group = QGroupBox("Grid")
-        controls = QVBoxLayout()
-        group.setLayout(controls)
-
-        self.grid_checkbox = QCheckBox("Show Grid")
-        self.grid_checkbox.setToolTip(
-            "Draw gridlines around each pixel - useful when tracing "
-            "the result by hand."
-        )
-
-        controls.addWidget(self.grid_checkbox)
-
-        controls.addSpacing(10)
-
-        controls.addWidget(QLabel("Cell Size"))
-
-        self.cell_size_slider = QSlider(Qt.Horizontal)
-
-        self.cell_size_slider.setRange(5, 40)
-        self.cell_size_slider.setValue(20)
-        self.cell_size_slider.setToolTip(
-            "Grid spacing in pixels. This does not affect export size - "
-            "that is set in the Export dialog."
-        )
-
-        controls.addWidget(self.cell_size_slider)
-
-        self.cell_size_label = QLabel("20 px")
-
-        controls.addWidget(self.cell_size_label)
-
-        controls.addStretch()
-
-        return group
-
-    ######################################################
-    # Controls panel orientation: a vertical sidebar in most layouts,
-    # a horizontal strip for the "Controls on Top" layout. QBoxLayout
-    # lets the direction change without rebuilding or reparenting any
-    # of the group boxes.
-    ######################################################
-
-    def _set_controls_orientation(self, vertical):
-
-        if vertical:
-            self._controls_box_layout.setDirection(
-                QBoxLayout.Direction.TopToBottom
-            )
-            self.controls_panel.setMaximumWidth(260)
-            self.controls_panel.setMaximumHeight(QWIDGETSIZE_MAX)
-        else:
-            self._controls_box_layout.setDirection(
-                QBoxLayout.Direction.LeftToRight
-            )
-            self.controls_panel.setMaximumWidth(QWIDGETSIZE_MAX)
-            self.controls_panel.setMaximumHeight(230)
-
     ######################################################
     # Image panels
     ######################################################
@@ -862,79 +482,16 @@ class MainWindow(QMainWindow):
         self.processed_label = ImageViewer("Processed Preview")
 
     ######################################################
-    # Dock widgets: wrapping the controls panel and both image panels
-    # in QDockWidgets (instead of a fixed layout) lets the window be
-    # rearranged like Unity's/Blender's panel system - dragged into new
-    # positions, floated, tabbed, or hidden - rather than only offering
-    # the one arrangement the app shipped with. _apply_layout then
-    # arranges them into a handful of sensible starting points.
-    ######################################################
-
-    def _build_docks(self):
-
-        self.setDockNestingEnabled(True)
-
-        self.controls_dock = QDockWidget("Controls", self)
-        self.controls_dock.setObjectName("dock_controls")
-        self.controls_dock.setWidget(self.controls_panel)
-
-        self.original_dock = QDockWidget("Original Image", self)
-        self.original_dock.setObjectName("dock_original")
-        self.original_dock.setWidget(self.original_label)
-
-        self.processed_dock = QDockWidget("Processed Preview", self)
-        self.processed_dock.setObjectName("dock_processed")
-        self.processed_dock.setWidget(self.processed_label)
-
-    ######################################################
-    # Layout presets
+    # Layout presets: arranging the docks themselves is
+    # DockLayoutManager's job; this wrapper is only responsible for the
+    # parts that are the main window's own concern - persisting the
+    # choice and keeping the menu's checkmarks in sync.
     ######################################################
 
     def _apply_layout(self, name):
 
-        for dock in (
-            self.controls_dock, self.original_dock, self.processed_dock
-        ):
-            self.removeDockWidget(dock)
-            dock.setFloating(False)
-            dock.show()
+        self.dock_layout.apply_layout(name)
 
-        if name == Layout.STACKED:
-
-            self._set_controls_orientation(vertical=True)
-            self.addDockWidget(Qt.LeftDockWidgetArea, self.controls_dock)
-            self.addDockWidget(Qt.RightDockWidgetArea, self.original_dock)
-            self.splitDockWidget(
-                self.original_dock, self.processed_dock, Qt.Vertical
-            )
-
-        elif name == Layout.COMPARE_TABS:
-
-            self._set_controls_orientation(vertical=True)
-            self.addDockWidget(Qt.LeftDockWidgetArea, self.controls_dock)
-            self.addDockWidget(Qt.RightDockWidgetArea, self.original_dock)
-            self.tabifyDockWidget(self.original_dock, self.processed_dock)
-            self.processed_dock.raise_()
-
-        elif name == Layout.CONTROLS_ON_TOP:
-
-            self._set_controls_orientation(vertical=False)
-            self.addDockWidget(Qt.TopDockWidgetArea, self.controls_dock)
-            self.addDockWidget(Qt.BottomDockWidgetArea, self.original_dock)
-            self.splitDockWidget(
-                self.original_dock, self.processed_dock, Qt.Horizontal
-            )
-
-        else:  # Layout.SIDE_BY_SIDE (the default)
-
-            self._set_controls_orientation(vertical=True)
-            self.addDockWidget(Qt.LeftDockWidgetArea, self.controls_dock)
-            self.addDockWidget(Qt.RightDockWidgetArea, self.original_dock)
-            self.splitDockWidget(
-                self.original_dock, self.processed_dock, Qt.Horizontal
-            )
-
-        self._current_layout = name
         self.settings.setValue("ui/layout", name)
 
         for action, layout_name in self._layout_actions.items():
@@ -950,97 +507,6 @@ class MainWindow(QMainWindow):
             name = Layout.DEFAULT
 
         self._apply_layout(name)
-
-    ######################################################
-    # Width / height - slider and spin box stay in sync, and
-    # optionally cascade to the other dimension when the aspect
-    # ratio is locked.
-    ######################################################
-
-    @staticmethod
-    def _fit_to_canvas(width, height, max_size=MAX_CANVAS_SIZE):
-        """Scales (width, height) down to fit within max_size on both
-        sides, preserving aspect ratio (never upscales)."""
-
-        scale = min(1.0, max_size / width, max_size / height)
-
-        return (
-            max(5, round(width * scale)),
-            max(5, round(height * scale)),
-        )
-
-    ######################################################
-
-    def _set_dimensions(self, width, height):
-        """Sets both dimensions directly (e.g. on image load), with no
-        aspect-ratio cascading, then refreshes the preview immediately."""
-
-        for widget in (
-            self.width_slider, self.width_spin,
-            self.height_slider, self.height_spin,
-        ):
-            widget.blockSignals(True)
-
-        self.width_slider.setValue(width)
-        self.width_spin.setValue(width)
-        self.height_slider.setValue(height)
-        self.height_spin.setValue(height)
-
-        for widget in (
-            self.width_slider, self.width_spin,
-            self.height_slider, self.height_spin,
-        ):
-            widget.blockSignals(False)
-
-        self._render_preview()
-
-    ######################################################
-
-    def _width_changed(self, value):
-
-        self.width_slider.blockSignals(True)
-        self.width_spin.blockSignals(True)
-        self.width_slider.setValue(value)
-        self.width_spin.setValue(value)
-        self.width_slider.blockSignals(False)
-        self.width_spin.blockSignals(False)
-
-        if self.lock_ratio.isChecked():
-
-            height = max(5, min(round(value / self.aspect_ratio), MAX_CANVAS_SIZE))
-
-            self.height_slider.blockSignals(True)
-            self.height_spin.blockSignals(True)
-            self.height_slider.setValue(height)
-            self.height_spin.setValue(height)
-            self.height_slider.blockSignals(False)
-            self.height_spin.blockSignals(False)
-
-        self.update_preview()
-
-    ######################################################
-
-    def _height_changed(self, value):
-
-        self.height_slider.blockSignals(True)
-        self.height_spin.blockSignals(True)
-        self.height_slider.setValue(value)
-        self.height_spin.setValue(value)
-        self.height_slider.blockSignals(False)
-        self.height_spin.blockSignals(False)
-
-        if self.lock_ratio.isChecked():
-
-            width = max(5, min(round(value * self.aspect_ratio), MAX_CANVAS_SIZE))
-
-            self.width_slider.blockSignals(True)
-            self.width_spin.blockSignals(True)
-            self.width_slider.setValue(width)
-            self.width_spin.setValue(width)
-            self.width_slider.blockSignals(False)
-            self.width_spin.blockSignals(False)
-
-        self.update_preview()
 
     ######################################################
 
@@ -1076,12 +542,6 @@ class MainWindow(QMainWindow):
     ######################################################
     def load_palettes(self):
 
-        self.palette_dropdown.blockSignals(True)
-
-        current = self.palette_dropdown.currentText()
-
-        self.palette_dropdown.clear()
-
         self.palette_manager.palettes.clear()
 
         palette_folder = palettes_dir()
@@ -1101,36 +561,12 @@ class MainWindow(QMainWindow):
                             f"Skipped invalid palette '{filename}': {e}"
                         )
 
-        for name in self.palette_manager.names():
+        items = [
+            (name, self._palette_icon(self.palette_manager.get(name)))
+            for name in self.palette_manager.names()
+        ]
 
-            palette = self.palette_manager.get(name)
-
-            self.palette_dropdown.addItem(
-                self._palette_icon(palette), name
-            )
-
-        index = self.palette_dropdown.findText(current)
-
-        if index >= 0:
-            self.palette_dropdown.setCurrentIndex(index)
-
-        has_palettes = bool(self.palette_manager.names())
-
-        self.palette_dropdown.setEnabled(has_palettes)
-
-        if not has_palettes:
-            self.palette_checkbox.setChecked(False)
-
-        self.palette_checkbox.setEnabled(has_palettes)
-
-        self.palette_checkbox.setToolTip(
-            "Reduce the image to a limited set of colors."
-            if has_palettes else
-            "No palettes found. Add a CSV file to the 'palettes' folder, "
-            "then use Palette > Reload Palettes."
-        )
-
-        self.palette_dropdown.blockSignals(False)
+        self.controls.set_available_palettes(items)
 
     ######################################################
     def reload_palettes(self):
@@ -1171,53 +607,14 @@ class MainWindow(QMainWindow):
 
         width, height = self.document.original.size
 
-        self.aspect_ratio = width / height
+        self.controls.aspect_ratio = width / height
 
-        self._set_dimensions(*self._fit_to_canvas(width, height))
+        self.controls.set_dimensions(*self.controls.fit_to_canvas(width, height))
+        self._render_preview()
 
         self.statusBar().showMessage(
             f"{filename} ({width} x {height})"
         )
-
-    ######################################################
-
-    def palette_reduction_changed(self):
-
-        self.reduction_method_changed()
-
-    ######################################################
-    def reduction_method_changed(self):
-        automatic = (
-            self.reduction_method.currentText()
-            != ReductionMethod.CUSTOM_PALETTE
-        )
-
-        enabled = self.palette_checkbox.isChecked()
-
-        self.reduction_method.setEnabled(enabled)
-
-        self.palette_dropdown.setEnabled(
-            enabled
-            and not automatic
-            and bool(self.palette_manager.names())
-        )
-
-        self.colour_count.setEnabled(
-            enabled and automatic
-        )
-
-        self.dither_method.setEnabled(enabled)
-        self.perceptual_checkbox.setEnabled(enabled)
-
-        self.update_preview()
-
-    ######################################################
-
-    def cell_size_changed(self, value):
-
-        self.cell_size_label.setText(f"{value} px")
-
-        self.update_preview()
 
     ######################################################
     # Project save/load
@@ -1243,18 +640,7 @@ class MainWindow(QMainWindow):
 
         state = project_io.ProjectState(
             image_path=os.path.abspath(self.document.filename),
-            width=self.width_slider.value(),
-            height=self.height_slider.value(),
-            lock_aspect_ratio=self.lock_ratio.isChecked(),
-            resize_method=self.resize_method.currentText(),
-            palette_reduction=self.palette_checkbox.isChecked(),
-            reduction_method=self.reduction_method.currentText(),
-            palette_name=self.palette_dropdown.currentText(),
-            colour_count=int(self.colour_count.currentText()),
-            perceptual_matching=self.perceptual_checkbox.isChecked(),
-            dither_method=self.dither_method.currentText(),
-            show_grid=self.grid_checkbox.isChecked(),
-            cell_size=self.cell_size_slider.value(),
+            **self.controls.get_values(),
         )
 
         try:
@@ -1317,29 +703,11 @@ class MainWindow(QMainWindow):
         self.original_label.set_image(state.image_path)
 
         width, height = self.document.original.size
-        self.aspect_ratio = width / height
+        self.controls.aspect_ratio = width / height
 
-        self.lock_ratio.setChecked(state.lock_aspect_ratio)
-        self.resize_method.setCurrentText(state.resize_method)
-
-        self._set_dimensions(state.width, state.height)
-
-        self.palette_checkbox.setChecked(state.palette_reduction)
-        self.reduction_method.setCurrentText(state.reduction_method)
-
-        palette_index = self.palette_dropdown.findText(state.palette_name)
-        if palette_index >= 0:
-            self.palette_dropdown.setCurrentIndex(palette_index)
-
-        self.colour_count.setCurrentText(str(state.colour_count))
-        self.perceptual_checkbox.setChecked(state.perceptual_matching)
-        self.dither_method.setCurrentText(state.dither_method)
-        self.grid_checkbox.setChecked(state.show_grid)
-        self.cell_size_slider.setValue(state.cell_size)
-
-        # Re-syncs every control's enabled state for the restored values,
-        # and schedules a render reflecting all of them together.
-        self.reduction_method_changed()
+        # set_values() applies every field and schedules a render
+        # reflecting all of them together.
+        self.controls.set_values(asdict(state))
 
         self.statusBar().showMessage(f"Project loaded: {filename}")
 
@@ -1436,34 +804,31 @@ class MainWindow(QMainWindow):
 
         self._render_pending = False
 
+        # Capture every input up front: `work()` runs on another thread,
+        # so it must not touch widgets (or `self.document`) itself.
+        values = self.controls.get_values()
+
         palette = None
 
-        if (
-            self.palette_checkbox.isChecked()
-            and self.palette_dropdown.currentText()
-        ):
-            palette = self.palette_manager.get(
-                self.palette_dropdown.currentText()
-            )
+        if values["palette_reduction"] and values["palette_name"]:
+            palette = self.palette_manager.get(values["palette_name"])
 
         color_space = (
             ColorSpace.OKLAB
-            if self.perceptual_checkbox.isChecked()
+            if values["perceptual_matching"]
             else ColorSpace.RGB
         )
 
-        # Capture every input up front: `work()` runs on another thread,
-        # so it must not touch widgets (or `self.document`) itself.
         original = self.document.original
-        width = self.width_slider.value()
-        height = self.height_slider.value()
-        resize_method = self.resize_method.currentText()
-        reduction_method = self.reduction_method.currentText()
-        colour_count = int(self.colour_count.currentText())
-        palette_reduction = self.palette_checkbox.isChecked()
-        dither_method = self.dither_method.currentText()
-        show_grid = self.grid_checkbox.isChecked()
-        cell_size = self.cell_size_slider.value()
+        width = values["width"]
+        height = values["height"]
+        resize_method = values["resize_method"]
+        reduction_method = values["reduction_method"]
+        colour_count = values["colour_count"]
+        palette_reduction = values["palette_reduction"]
+        dither_method = values["dither_method"]
+        show_grid = values["show_grid"]
+        cell_size = values["cell_size"]
 
         generation = self._render_generation
 

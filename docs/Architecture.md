@@ -86,16 +86,39 @@ Contains all user interface classes.
 
 ### main_window.py
 
-Main application window.
+Main application window - the top-level controller that wires the other `ui/` pieces together.
 
 Responsibilities:
 
-* Open images
-* Control resize settings
-* Select palette
-* Enable/disable dithering
-* Export images
-* Reload palettes
+* Open/drag-drop images, save/load project files, export images
+* Build the menu bar
+* Dispatch background renders (debounced control changes -> `ImageProcessor`)
+* Own the `PaletteManager` and populate `ControlsPanel` with available palettes
+
+It deliberately does *not* build control widgets or arrange dock panels itself - see `controls_panel.py` and `dock_layout.py`.
+
+---
+
+### controls_panel.py
+
+Every image-processing setting as one self-contained `ControlsPanel` widget (Resize / Colour Reduction / Dithering / Grid group boxes).
+
+Responsibilities:
+
+* Build and lay out every setting widget
+* Keep its own widgets internally consistent (aspect-ratio cascading, enable/disable rules)
+* Report outward with a single `changed` signal, plus `get_values()`/`set_values()` so callers don't enumerate widgets by hand
+
+---
+
+### dock_layout.py
+
+`DockLayoutManager` owns the three dockable panels (Controls, Original Image, Processed Preview) and the layout presets defined in `layout.py`.
+
+Responsibilities:
+
+* Create the `QDockWidget`s
+* Arrange them into each named preset
 
 ---
 
@@ -174,12 +197,13 @@ Supported:
 
 ### quantizer.py
 
-Reduces image colors.
+Reduces image colors: nearest-color matching, ordered/Bayer dithering, Floyd-Steinberg, and Atkinson. Colour-space conversion is handled by `color_convert.py`, not here.
 
-Features:
+---
 
-* Nearest-color quantization
-* Optional Floyd–Steinberg dithering
+### color_convert.py
+
+Converts colors between RGB and Oklab (a perceptually-uniform color space), both as a single-pixel scalar function (used inside per-pixel dithering loops, where numpy's per-call overhead costs more than it saves) and a vectorized numpy batch function (used for whole-image nearest-color lookups).
 
 ---
 

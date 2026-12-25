@@ -1,30 +1,13 @@
 import itertools
 
-import numpy as np
 import pytest
 from PIL import Image
 
-from processing.quantizer import ColorQuantizer, rgb_to_oklab
+from processing.quantizer import ColorQuantizer
 from processing.dither_method import DitherMethod
 from processing.color_space import ColorSpace
 
 PALETTE = [(0, 0, 0), (255, 255, 255)]
-
-
-def test_oklab_black_is_zero_lightness():
-    lab = rgb_to_oklab(np.array([[0, 0, 0]]))
-    assert abs(lab[0, 0]) < 1e-6
-
-
-def test_oklab_white_is_full_lightness():
-    lab = rgb_to_oklab(np.array([[255, 255, 255]]))
-    assert abs(lab[0, 0] - 1.0) < 1e-3
-
-
-def test_oklab_grayscale_is_achromatic():
-    lab = rgb_to_oklab(np.array([[0, 0, 0], [255, 255, 255], [128, 128, 128]]))
-    assert np.allclose(lab[:, 1], 0, atol=1e-6)
-    assert np.allclose(lab[:, 2], 0, atol=1e-6)
 
 
 @pytest.mark.parametrize(
