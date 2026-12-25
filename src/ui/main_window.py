@@ -15,10 +15,12 @@ from PySide6.QtWidgets import (
     QComboBox,
     QCheckBox,
     QDialog,
+    QProgressDialog,
 )
 
 from ui.image_viewer import ImageViewer
 from ui.legend_dialog import ColorLegendDialog
+from ui.background_task import RenderQueue
 from models.image_document import ImageDocument
 
 from processing.processor import ImageProcessor
@@ -104,6 +106,16 @@ class MainWindow(QMainWindow):
         self._preview_timer.setSingleShot(True)
         self._preview_timer.timeout.connect(self._render_preview)
 
+        # Dithering especially can take multiple seconds at the working
+        # canvas size, so rendering runs on a background thread (a single
+        # persistent one - see background_task.py for why not one per
+        # render). _render_pending tracks whether a newer render was
+        # requested while one was still in flight.
+        self._preview_queue = RenderQueue(parent=self)
+        self._export_queue = RenderQueue(parent=self)
+        self._render_pending = False
+        self._render_generation = 0
+
         self._create_menu()
         self._create_layout()
         self._restore_window_geometry()
@@ -161,6 +173,15 @@ class MainWindow(QMainWindow):
                 "palette/last_name", self.palette_dropdown.currentText()
             )
 
+        # Bump the generation so a still-running render's result is
+        # discarded if it arrives after we've started closing, then shut
+        # down the worker threads before the window (and its Qt object
+        # tree) goes away.
+        self._render_generation += 1
+
+        self._preview_queue.shutdown()
+        self._export_queue.shutdown()
+
         super().closeEvent(event)
 
     ######################################################
@@ -212,6 +233,8 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._show_load_error(file_path, e)
             return
+
+        self._render_generation += 1
 
         self.original_label.set_image(file_path)
 
@@ -852,6 +875,8 @@ class MainWindow(QMainWindow):
             self._show_load_error(filename, e)
             return
 
+        self._render_generation += 1
+
         self.settings.setValue("dirs/open", os.path.dirname(filename))
 
         self.original_label.set_image(filename)
@@ -931,25 +956,38 @@ class MainWindow(QMainWindow):
         if not filename:
             return
 
-        try:
-            ImageExporter.save(
-                self.document.processed,
-                filename,
-                scale=dialog.scale()
+        image = self.document.processed
+        scale = dialog.scale()
+
+        progress = QProgressDialog(
+            "Exporting image...", None, 0, 0, self
+        )
+        progress.setWindowTitle("Export")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(300)  # don't flash it for fast exports
+        progress.setCancelButton(None)
+
+        def work():
+            ImageExporter.save(image, filename, scale=scale)
+            return filename
+
+        def on_success(saved_path):
+            progress.close()
+            self.settings.setValue(
+                "dirs/export", os.path.dirname(saved_path)
             )
-        except Exception as e:
+            self.statusBar().showMessage(f"Exported: {saved_path}")
+
+        def on_error(message):
+            progress.close()
             QMessageBox.warning(
                 self,
                 "Export failed",
-                f"Could not save the image:\n\n{filename}\n\n({e})",
+                f"Could not save the image:\n\n{filename}\n\n({message})",
             )
-            return
 
-        self.settings.setValue("dirs/export", os.path.dirname(filename))
-
-        self.statusBar().showMessage(
-            f"Exported: {filename}"
-        )
+        self._export_queue.submit(work, on_success=on_success, on_error=on_error)
+        progress.exec()
 
     ######################################################
     # Preview
@@ -963,9 +1001,28 @@ class MainWindow(QMainWindow):
     ######################################################
 
     def _render_preview(self):
+        """
+        Entry point for every preview refresh (debounced control changes,
+        and the immediate refresh on image load). If a render is already
+        in flight, the new request is remembered and runs right after the
+        current one finishes, rather than overlapping two renders of the
+        same preview.
+        """
 
         if self.document.original is None:
             return
+
+        if self._preview_queue.has_pending():
+            self._render_pending = True
+            return
+
+        self._dispatch_render()
+
+    ######################################################
+
+    def _dispatch_render(self):
+
+        self._render_pending = False
 
         palette = None
 
@@ -977,32 +1034,58 @@ class MainWindow(QMainWindow):
                 self.palette_dropdown.currentText()
             )
 
-        width = self.width_slider.value()
-        height = self.height_slider.value()
-
         color_space = (
             ColorSpace.OKLAB
             if self.perceptual_checkbox.isChecked()
             else ColorSpace.RGB
         )
 
-        try:
-            result = ImageProcessor.process(
-                self.document.original,
+        # Capture every input up front: `work()` runs on another thread,
+        # so it must not touch widgets (or `self.document`) itself.
+        original = self.document.original
+        width = self.width_slider.value()
+        height = self.height_slider.value()
+        resize_method = self.resize_method.currentText()
+        reduction_method = self.reduction_method.currentText()
+        colour_count = int(self.colour_count.currentText())
+        palette_reduction = self.palette_checkbox.isChecked()
+        dither_method = self.dither_method.currentText()
+        show_grid = self.grid_checkbox.isChecked()
+        cell_size = self.cell_size_slider.value()
+
+        generation = self._render_generation
+
+        def work():
+            return ImageProcessor.process(
+                original,
                 width,
                 height,
-                self.resize_method.currentText(),
+                resize_method,
                 palette=palette,
-                reduction_method=self.reduction_method.currentText(),
-                colour_count=int(self.colour_count.currentText()),
-                palette_reduction=self.palette_checkbox.isChecked(),
-                dither_method=self.dither_method.currentText(),
+                reduction_method=reduction_method,
+                colour_count=colour_count,
+                palette_reduction=palette_reduction,
+                dither_method=dither_method,
                 color_space=color_space,
-                show_grid=self.grid_checkbox.isChecked(),
-                cell_size=self.cell_size_slider.value(),
+                show_grid=show_grid,
+                cell_size=cell_size,
             )
-        except Exception as e:
-            self.statusBar().showMessage(f"Could not update preview: {e}")
+
+        self.statusBar().showMessage("Processing...")
+
+        self._preview_queue.submit(
+            work,
+            on_success=lambda result: self._on_render_success(generation, result),
+            on_error=lambda message: self._on_render_error(generation, message),
+        )
+
+    ######################################################
+
+    def _on_render_success(self, generation, result):
+
+        # The source image changed while this render was running -
+        # discard it rather than showing a stale/mismatched result.
+        if generation != self._render_generation:
             return
 
         self.document.processed = result.image
@@ -1010,3 +1093,18 @@ class MainWindow(QMainWindow):
         self.document.pre_grid_image = result.pre_grid_image
 
         self.processed_label.set_pil_image(result.image)
+
+        self.statusBar().clearMessage()
+
+        if self._render_pending:
+            self._dispatch_render()
+
+    ######################################################
+
+    def _on_render_error(self, generation, message):
+
+        if generation == self._render_generation:
+            self.statusBar().showMessage(f"Could not update preview: {message}")
+
+        if self._render_pending:
+            self._dispatch_render()
