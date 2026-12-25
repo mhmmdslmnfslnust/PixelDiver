@@ -70,6 +70,13 @@ IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
 # by PySide6, so it's hardcoded here (it's a stable, documented value).
 QWIDGETSIZE_MAX = (1 << 24) - 1
 
+# Some Windows font/DPI combinations give QSpinBox and QComboBox a
+# default height too short for their own text (e.g. "50 px" or
+# "Nearest" rendering clipped at the top/bottom). Every such field in
+# the controls panel gets this minimum height explicitly rather than
+# trusting the platform style's size hint.
+FIELD_MIN_HEIGHT = 28
+
 ICON_PATH = asset_path("icon.png")
 
 ABOUT_TEXT = """\
@@ -577,6 +584,12 @@ class MainWindow(QMainWindow):
 
         self.controls_panel = QWidget()
         self.controls_panel.setLayout(self._controls_box_layout)
+
+        for field in (
+            self.controls_panel.findChildren(QSpinBox)
+            + self.controls_panel.findChildren(QComboBox)
+        ):
+            field.setMinimumHeight(FIELD_MIN_HEIGHT)
 
     ######################################################
 
