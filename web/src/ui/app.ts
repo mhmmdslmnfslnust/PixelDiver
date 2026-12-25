@@ -16,6 +16,7 @@ import { ImageViewer } from "./imageViewer";
 import { ALL_LAYOUTS, LayoutManager, type LayoutValue } from "./layoutManager";
 import { LegendDialog } from "./legendDialog";
 import { SuggestSettingsDialog } from "./suggestSettingsDialog";
+import { initTheme, toggleTheme } from "./themeManager";
 
 const MAX_LEGEND_COLORS = 512;
 const PREVIEW_DEBOUNCE_MS = 120;
@@ -87,6 +88,9 @@ export class App {
   private renderTimer: number | undefined;
 
   async init(): Promise<void> {
+    initTheme();
+    el("theme-toggle-btn").addEventListener("click", () => toggleTheme());
+
     this.populateLayoutSelect();
 
     const bundled = await loadBundledPalettes();

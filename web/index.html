@@ -4,47 +4,88 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        var saved = localStorage.getItem("pixeldiver.theme");
+        var theme = saved === "light" || saved === "dark" ? saved : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <title>PixelDiver</title>
   </head>
   <body>
     <div id="app">
       <header id="top-bar">
-        <h1>PixelDiver</h1>
+        <div class="brand">
+          <img src="/icon.png" alt="" class="brand-icon" />
+          <span class="brand-name">PixelDiver</span>
+        </div>
 
-        <input id="open-image-input" type="file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden />
-        <button id="open-image-btn" title="Open an image to convert into pixel art.">Open Image</button>
-        <button id="export-btn" title="Save the processed preview, optionally scaled up.">Export Image</button>
+        <div class="toolbar-group">
+          <input id="open-image-input" type="file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden />
+          <button id="open-image-btn" class="btn btn-primary" title="Open an image to convert into pixel art.">
+            <svg viewBox="0 0 24 24" class="icon"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><polyline points="3,17 9,11 13,15 16,12 21,17" /></svg>
+            <span>Open Image</span>
+          </button>
+          <button id="export-btn" class="btn" title="Save the processed preview, optionally scaled up.">
+            <svg viewBox="0 0 24 24" class="icon"><line x1="12" y1="3" x2="12" y2="14" /><polyline points="7,10 12,15 17,10" /><polyline points="4,17 4,20 20,20 20,17" /></svg>
+            <span>Export</span>
+          </button>
+        </div>
 
-        <span class="divider"></span>
+        <div class="toolbar-group">
+          <input id="load-project-input" type="file" accept=".diver.json,.json" hidden />
+          <button id="save-project-btn" class="btn" title="Save every current setting (and the image) to a project file.">
+            <svg viewBox="0 0 24 24" class="icon"><rect x="4" y="4" width="16" height="16" rx="1.5" /><rect x="7" y="4" width="8" height="5" /><rect x="7" y="14" width="10" height="6" /></svg>
+            <span>Save Project</span>
+          </button>
+          <button id="load-project-btn" class="btn" title="Load a project file and re-open its image with its settings.">
+            <svg viewBox="0 0 24 24" class="icon"><line x1="12" y1="14" x2="12" y2="3" /><polyline points="7,8 12,3 17,8" /><polyline points="4,17 4,20 20,20 20,17" /></svg>
+            <span>Open Project</span>
+          </button>
+        </div>
 
-        <input id="load-project-input" type="file" accept=".diver.json,.json" hidden />
-        <button id="save-project-btn" title="Save every current setting (and the image) to a project file.">Save Project</button>
-        <button id="load-project-btn" title="Load a project file and re-open its image with its settings.">Open Project</button>
-
-        <span class="divider"></span>
-
-        <input id="load-palette-input" type="file" accept=".csv" hidden />
-        <button id="load-palette-btn" title="Add a custom palette from a CSV file (Name,Code,R,G,B).">Add Palette...</button>
-
-        <span class="divider"></span>
-
-        <button id="legend-btn" title="List every color used in the processed image, with a pixel count for each.">Colour Legend</button>
-        <button id="suggest-btn" title="Answer a couple of quick questions and get a starting set of settings based on this image.">Suggest Settings</button>
-
-        <span class="divider"></span>
-
-        <label for="layout-select" class="layout-label">Layout</label>
-        <select id="layout-select" title="Rearrange the Controls/Original/Processed panels."></select>
+        <div class="toolbar-group">
+          <input id="load-palette-input" type="file" accept=".csv" hidden />
+          <button id="load-palette-btn" class="btn" title="Add a custom palette from a CSV file (Name,Code,R,G,B).">
+            <svg viewBox="0 0 24 24" class="icon"><circle cx="12" cy="12" r="9" /><circle cx="9" cy="10" r="1.2" fill="currentColor" stroke="none" /><circle cx="14" cy="9" r="1.2" fill="currentColor" stroke="none" /><circle cx="15.5" cy="14" r="1.2" fill="currentColor" stroke="none" /><circle cx="10" cy="15" r="1.2" fill="currentColor" stroke="none" /></svg>
+            <span>Add Palette</span>
+          </button>
+          <button id="legend-btn" class="btn" title="List every color used in the processed image, with a pixel count for each.">
+            <svg viewBox="0 0 24 24" class="icon"><circle cx="5" cy="7" r="1.3" fill="currentColor" stroke="none" /><line x1="9" y1="7" x2="20" y2="7" /><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" /><line x1="9" y1="12" x2="20" y2="12" /><circle cx="5" cy="17" r="1.3" fill="currentColor" stroke="none" /><line x1="9" y1="17" x2="20" y2="17" /></svg>
+            <span>Legend</span>
+          </button>
+          <button id="suggest-btn" class="btn" title="Answer a couple of quick questions and get a starting set of settings based on this image.">
+            <svg viewBox="0 0 24 24" class="icon"><line x1="5" y1="19" x2="13" y2="11" /><line x1="17" y1="4" x2="17" y2="8" /><line x1="15" y1="6" x2="19" y2="6" /><line x1="20" y1="10" x2="20" y2="12.5" /><line x1="18.75" y1="11.25" x2="21.25" y2="11.25" /></svg>
+            <span>Suggest Settings</span>
+          </button>
+        </div>
 
         <span class="spacer"></span>
 
-        <button id="about-btn">About</button>
+        <div class="toolbar-group">
+          <svg viewBox="0 0 24 24" class="icon layout-icon"><rect x="3" y="3" width="7.5" height="7.5" rx="1.2" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.2" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.2" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.2" /></svg>
+          <select id="layout-select" title="Rearrange the Controls/Original/Processed panels."></select>
+        </div>
+
+        <button id="theme-toggle-btn" class="btn btn-icon-only" title="Toggle light / dark theme">
+          <svg viewBox="0 0 24 24" class="icon icon-sun"><circle cx="12" cy="12" r="4.2" /><line x1="12" y1="2" x2="12" y2="4.5" /><line x1="12" y1="19.5" x2="12" y2="22" /><line x1="2" y1="12" x2="4.5" y2="12" /><line x1="19.5" y1="12" x2="22" y2="12" /><line x1="4.9" y1="4.9" x2="6.6" y2="6.6" /><line x1="17.4" y1="17.4" x2="19.1" y2="19.1" /><line x1="4.9" y1="19.1" x2="6.6" y2="17.4" /><line x1="17.4" y1="6.6" x2="19.1" y2="4.9" /></svg>
+          <svg viewBox="0 0 24 24" class="icon icon-moon"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+        </button>
+
+        <button id="about-btn" class="btn btn-icon-only" title="About PixelDiver">
+          <svg viewBox="0 0 24 24" class="icon"><circle cx="12" cy="12" r="9" /><line x1="12" y1="11" x2="12" y2="16.5" /><circle cx="12" cy="7.5" r="0.75" fill="currentColor" stroke="none" /></svg>
+        </button>
       </header>
 
       <div id="layout-root" class="layout-side-by-side">
         <aside id="controls-panel">
-          <fieldset>
-            <legend>Resize</legend>
+          <section class="panel-card">
+            <h2><svg viewBox="0 0 24 24" class="icon"><polyline points="15,3 21,3 21,9" /><line x1="21" y1="3" x2="13" y2="11" /><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3" /></svg>Resize</h2>
 
             <label for="width-input">Width</label>
             <div class="slider-row">
@@ -60,17 +101,17 @@
               <span class="unit">px</span>
             </div>
 
-            <label class="checkbox-row">
-              <input id="lock-ratio" type="checkbox" checked />
-              Lock Aspect Ratio
+            <label class="switch-row">
+              <span>Lock Aspect Ratio</span>
+              <span class="switch"><input id="lock-ratio" type="checkbox" checked /><span class="switch-track"></span></span>
             </label>
 
             <label for="resize-method">Resize Method</label>
             <select id="resize-method"></select>
-          </fieldset>
+          </section>
 
-          <fieldset>
-            <legend>Colour Reduction</legend>
+          <section class="panel-card">
+            <h2><svg viewBox="0 0 24 24" class="icon"><circle cx="12" cy="12" r="9" /><circle cx="9" cy="10" r="1.3" fill="currentColor" stroke="none" /><circle cx="14" cy="9" r="1.3" fill="currentColor" stroke="none" /><circle cx="15.5" cy="14" r="1.3" fill="currentColor" stroke="none" /><circle cx="10" cy="15" r="1.3" fill="currentColor" stroke="none" /></svg>Colour Reduction</h2>
 
             <label for="reduction-method">Method</label>
             <select id="reduction-method"></select>
@@ -78,31 +119,31 @@
             <label for="colour-count">Colours</label>
             <select id="colour-count"></select>
 
-            <label class="checkbox-row">
-              <input id="palette-checkbox" type="checkbox" />
-              Enable Palette Reduction
+            <label class="switch-row">
+              <span>Enable Palette Reduction</span>
+              <span class="switch"><input id="palette-checkbox" type="checkbox" /><span class="switch-track"></span></span>
             </label>
 
             <label for="palette-dropdown">Custom Palette</label>
             <select id="palette-dropdown"></select>
 
-            <label class="checkbox-row">
-              <input id="perceptual-checkbox" type="checkbox" />
-              Perceptual Colour Matching (Oklab)
+            <label class="switch-row">
+              <span>Perceptual Matching (Oklab)</span>
+              <span class="switch"><input id="perceptual-checkbox" type="checkbox" /><span class="switch-track"></span></span>
             </label>
-          </fieldset>
+          </section>
 
-          <fieldset>
-            <legend>Dithering</legend>
+          <section class="panel-card">
+            <h2><svg viewBox="0 0 24 24" class="icon"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>Dithering</h2>
             <select id="dither-method"></select>
-          </fieldset>
+          </section>
 
-          <fieldset>
-            <legend>Grid</legend>
+          <section class="panel-card">
+            <h2><svg viewBox="0 0 24 24" class="icon"><line x1="3" y1="9" x2="21" y2="9" /><line x1="3" y1="15" x2="21" y2="15" /><line x1="9" y1="3" x2="9" y2="21" /><line x1="15" y1="3" x2="15" y2="21" /></svg>Grid</h2>
 
-            <label class="checkbox-row">
-              <input id="grid-checkbox" type="checkbox" />
-              Show Grid
+            <label class="switch-row">
+              <span>Show Grid</span>
+              <span class="switch"><input id="grid-checkbox" type="checkbox" /><span class="switch-track"></span></span>
             </label>
 
             <label for="cell-size-slider">Cell Size</label>
@@ -110,7 +151,7 @@
               <input id="cell-size-slider" type="range" min="5" max="40" value="20" />
               <span id="cell-size-label" class="unit">20 px</span>
             </div>
-          </fieldset>
+          </section>
         </aside>
 
         <div id="original-panel" class="image-panel">
@@ -122,7 +163,10 @@
           <div class="canvas-scroll">
             <canvas id="original-canvas"></canvas>
           </div>
-          <div id="original-empty" class="empty-hint">Drop an image here, or use File &gt; Open Image</div>
+          <div id="original-empty" class="empty-hint">
+            <svg viewBox="0 0 24 24" class="empty-icon"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><polyline points="3,17 9,11 13,15 16,12 21,17" /></svg>
+            <p>Drop an image here, or click Open Image</p>
+          </div>
         </div>
 
         <div id="processed-panel" class="image-panel">
@@ -133,9 +177,12 @@
         </div>
       </div>
 
-      <footer id="status-bar">Ready - open an image to begin (File &gt; Open, or drag a file in)</footer>
+      <footer id="status-bar">Ready - open an image to begin (Open Image, or drag a file in)</footer>
 
-      <div id="drop-overlay">Drop image to open</div>
+      <div id="drop-overlay">
+        <svg viewBox="0 0 24 24" class="empty-icon"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><polyline points="3,17 9,11 13,15 16,12 21,17" /></svg>
+        <span>Drop image to open</span>
+      </div>
     </div>
 
     <dialog id="legend-dialog">
@@ -143,8 +190,8 @@
       <p id="legend-summary" class="hint"></p>
       <div id="legend-body"></div>
       <div class="dialog-actions">
-        <button id="legend-export">Export as CSV...</button>
-        <button data-close="legend-dialog">Close</button>
+        <button class="btn" id="legend-export">Export as CSV...</button>
+        <button class="btn btn-primary" data-close="legend-dialog">Close</button>
       </div>
     </dialog>
 
@@ -162,14 +209,14 @@
       <select id="suggest-detail"></select>
 
       <div class="dialog-actions">
-        <button id="suggest-compute">Suggest Settings</button>
+        <button class="btn" id="suggest-compute">Suggest Settings</button>
       </div>
 
       <div id="suggest-explanation" class="hint"></div>
 
       <div class="dialog-actions">
-        <button data-close="suggest-dialog">Cancel</button>
-        <button id="suggest-apply" disabled>Apply</button>
+        <button class="btn" data-close="suggest-dialog">Cancel</button>
+        <button class="btn btn-primary" id="suggest-apply" disabled>Apply</button>
       </div>
     </dialog>
 
@@ -179,15 +226,17 @@
       <select id="export-scale"></select>
       <p id="export-size-label"></p>
       <div class="dialog-actions">
-        <button data-close="export-dialog">Cancel</button>
-        <button id="export-confirm">Export</button>
+        <button class="btn" data-close="export-dialog">Cancel</button>
+        <button class="btn btn-primary" id="export-confirm">Export</button>
       </div>
     </dialog>
 
     <dialog id="about-dialog">
       <h2>About PixelDiver</h2>
       <div id="about-body"></div>
-      <button data-close="about-dialog">Close</button>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" data-close="about-dialog">Close</button>
+      </div>
     </dialog>
 
     <script type="module" src="/src/main.ts"></script>
