@@ -3,5 +3,7 @@
 __pycache__/
 
 # I thought these should be excluded too
-assets
+assets/*
+!assets/icon.png
+!assets/icon.ico
 exports

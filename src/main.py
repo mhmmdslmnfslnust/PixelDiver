@@ -1,10 +1,18 @@
 import sys
 import os
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 from ui.main_window import MainWindow
 
+ICON_PATH = os.path.join("assets", "icon.png")
+
+
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("PixelDiver")
+
+    if os.path.exists(ICON_PATH):
+        app.setWindowIcon(QIcon(ICON_PATH))
 
     image_path = None
     if len(sys.argv) > 1:

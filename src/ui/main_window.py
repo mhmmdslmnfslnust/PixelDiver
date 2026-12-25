@@ -1,7 +1,7 @@
 import os
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt, QTimer, QSettings
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -18,11 +18,15 @@ from PySide6.QtWidgets import (
 )
 
 from ui.image_viewer import ImageViewer
+from ui.legend_dialog import ColorLegendDialog
 from models.image_document import ImageDocument
 
 from processing.processor import ImageProcessor
 from processing.palette import PaletteManager
 from processing.reduction_method import ReductionMethod
+from processing.dither_method import DitherMethod
+from processing.color_space import ColorSpace
+from processing.color_stats import compute_usage
 from export.image_exporter import ImageExporter
 from ui.export_dialog import ExportDialog
 
@@ -32,8 +36,13 @@ from ui.export_dialog import ExportDialog
 # pipeline on every single intermediate value.
 PREVIEW_DEBOUNCE_MS = 120
 
+# Above this many distinct colors, the color legend stops being useful
+# (and building a table that large would be slow), so it's refused.
+MAX_LEGEND_COLORS = 512
+
 IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
-IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
+
+ICON_PATH = os.path.join("assets", "icon.png")
 
 ABOUT_TEXT = """\
 <h3>PixelDiver</h3>
@@ -52,14 +61,20 @@ the smoothest.</p>
 pick a custom palette (loaded from CSV files in the <i>palettes</i>
 folder) to restrict the image to a specific set of colors, or choose an
 automatic method (Median Cut / Octree) and a target color count to let
-PixelDiver pick colors for you.</p>
+PixelDiver pick colors for you. "Perceptual Colour Matching" picks
+visually closer colors than plain RGB distance, at some extra cost.</p>
 
-<p><b>4. Optional extras</b> &mdash; Floyd&ndash;Steinberg dithering adds
-texture that can make low color counts look smoother. The grid overlay
-draws gridlines over each pixel, handy if you're tracing the result by
-hand.</p>
+<p><b>4. Optional extras</b> &mdash; Dithering adds texture that can make
+low color counts look smoother (Floyd&ndash;Steinberg and Atkinson scatter
+error between pixels; the Ordered/Bayer options use a fixed pattern
+instead, which tiles more predictably). The grid overlay draws gridlines
+over each pixel, handy if you're tracing the result by hand.</p>
 
-<p><b>5. Export</b> &mdash; File &gt; Export Image lets you scale the
+<p><b>5. Colour Legend</b> &mdash; View &gt; Colour Legend lists every
+color actually used, with a swatch and pixel count for each - useful for
+knowing how much of each color you'll need for a physical recreation.</p>
+
+<p><b>6. Export</b> &mdash; File &gt; Export Image lets you scale the
 result up (each pixel becomes an NxN block) before saving, so you get a
 crisp, pixel-perfect file suitable for printing or sharing.</p>
 """
@@ -76,9 +91,14 @@ class MainWindow(QMainWindow):
 
         self.aspect_ratio = 1.0
 
+        self.settings = QSettings("PixelDiver", "PixelDiver")
+
         self.setWindowTitle("PixelDiver")
         self.resize(1400, 750)
         self.setAcceptDrops(True)
+
+        if os.path.exists(ICON_PATH):
+            self.setWindowIcon(QIcon(ICON_PATH))
 
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
@@ -86,8 +106,10 @@ class MainWindow(QMainWindow):
 
         self._create_menu()
         self._create_layout()
+        self._restore_window_geometry()
 
         self.load_palettes()
+        self._restore_last_palette()
 
         self.statusBar().showMessage(
             "Ready - open an image to begin (File > Open, or drag a file in)"
@@ -99,14 +121,66 @@ class MainWindow(QMainWindow):
             self.load_file_directly(image_path)
 
     ######################################################
+    # Settings persistence
+    ######################################################
+
+    def _restore_window_geometry(self):
+
+        geometry = self.settings.value("window/geometry")
+
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+
+    ######################################################
+
+    def _restore_last_palette(self):
+
+        last_palette = self.settings.value("palette/last_name", "")
+
+        if last_palette:
+            index = self.palette_dropdown.findText(last_palette)
+            if index >= 0:
+                self.palette_dropdown.setCurrentIndex(index)
+
+    ######################################################
+
+    def _last_open_dir(self):
+        return self.settings.value("dirs/open", "")
+
+    def _last_export_dir(self):
+        return self.settings.value("dirs/export", "")
+
+    ######################################################
+
+    def closeEvent(self, event):
+
+        self.settings.setValue("window/geometry", self.saveGeometry())
+
+        if self.palette_dropdown.currentText():
+            self.settings.setValue(
+                "palette/last_name", self.palette_dropdown.currentText()
+            )
+
+        super().closeEvent(event)
+
+    ######################################################
     # Drag and drop
     ######################################################
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
+            self._drop_overlay.setGeometry(self.rect())
+            self._drop_overlay.show()
+            self._drop_overlay.raise_()
             event.acceptProposedAction()
 
+    def dragLeaveEvent(self, event):
+        self._drop_overlay.hide()
+
     def dropEvent(self, event):
+
+        self._drop_overlay.hide()
+
         urls = event.mimeData().urls()
 
         if not urls:
@@ -116,6 +190,13 @@ class MainWindow(QMainWindow):
 
         if path:
             self.load_file_directly(path)
+
+    def resizeEvent(self, event):
+
+        if hasattr(self, "_drop_overlay"):
+            self._drop_overlay.setGeometry(self.rect())
+
+        super().resizeEvent(event)
 
     ######################################################
 
@@ -162,25 +243,38 @@ class MainWindow(QMainWindow):
 
         file_menu = self.menuBar().addMenu("File")
         palette_menu = self.menuBar().addMenu("Palette")
+        view_menu = self.menuBar().addMenu("View")
         help_menu = self.menuBar().addMenu("Help")
 
         open_action = QAction("Open Image...", self)
+        open_action.setShortcut("Ctrl+O")
         open_action.setToolTip("Open an image to convert into pixel art.")
         open_action.triggered.connect(self.open_image)
 
         exit_action = QAction("Exit", self)
+        exit_action.setShortcut("Ctrl+Q")
         exit_action.triggered.connect(self.close)
 
         export_action = QAction("Export Image...", self)
+        export_action.setShortcut("Ctrl+E")
         export_action.setToolTip(
             "Save the processed preview, optionally scaled up."
         )
 
         reload_palette_action = QAction("Reload Palettes", self)
+        reload_palette_action.setShortcut("Ctrl+R")
         reload_palette_action.setToolTip(
             "Re-read every CSV file in the 'palettes' folder, "
             "picking up any you've added or edited."
         )
+
+        legend_action = QAction("Colour Legend...", self)
+        legend_action.setShortcut("Ctrl+L")
+        legend_action.setToolTip(
+            "List every color used in the processed image, with a "
+            "pixel count for each."
+        )
+        legend_action.triggered.connect(self.show_color_legend)
 
         about_action = QAction("About PixelDiver", self)
         about_action.triggered.connect(self.show_about)
@@ -191,6 +285,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(open_action)
         file_menu.addAction(export_action)
         palette_menu.addAction(reload_palette_action)
+        view_menu.addAction(legend_action)
         file_menu.addSeparator()
         file_menu.addAction(exit_action)
         help_menu.addAction(about_action)
@@ -200,6 +295,33 @@ class MainWindow(QMainWindow):
     def show_about(self):
 
         QMessageBox.information(self, "About PixelDiver", ABOUT_TEXT)
+
+    ######################################################
+
+    def show_color_legend(self):
+
+        if self.document.pre_grid_image is None:
+            self.statusBar().showMessage(
+                "Nothing to analyze yet - open an image first."
+            )
+            return
+
+        usage, total = compute_usage(
+            self.document.pre_grid_image, self.document.palette_used
+        )
+
+        if len(usage) > MAX_LEGEND_COLORS:
+            QMessageBox.information(
+                self,
+                "Too many colours",
+                f"This image currently uses {len(usage)} distinct colours, "
+                f"which is too many for a useful legend. Enable palette "
+                f"reduction first to bring the color count down.",
+            )
+            return
+
+        dialog = ColorLegendDialog(usage, total, self)
+        dialog.exec()
 
     ######################################################
 
@@ -374,19 +496,33 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.palette_dropdown)
 
+        self.perceptual_checkbox = QCheckBox(
+            "Perceptual Colour Matching (Oklab)"
+        )
+        self.perceptual_checkbox.setToolTip(
+            "Match colors by how different they look to the eye, not "
+            "just raw RGB distance. Usually a better match, a little "
+            "slower."
+        )
+
+        controls.addWidget(self.perceptual_checkbox)
+
         ##################################################
         # Dithering
         ##################################################
 
-        self.dithering_checkbox = QCheckBox(
-            "Enable Floyd-Steinberg Dithering"
-        )
-        self.dithering_checkbox.setToolTip(
-            "Scatter color error between neighboring pixels, which can "
-            "make low color counts look smoother (at the cost of speed)."
+        controls.addWidget(QLabel("Dithering"))
+
+        self.dither_method = QComboBox()
+        self.dither_method.addItems(list(DitherMethod.ALL))
+        self.dither_method.setToolTip(
+            "Floyd-Steinberg / Atkinson: scatter color error between "
+            "neighboring pixels.\n"
+            "Ordered (Bayer): a fixed repeating pattern instead - more "
+            "predictable, tiles cleanly."
         )
 
-        controls.addWidget(self.dithering_checkbox)
+        controls.addWidget(self.dither_method)
 
         ##################################################
         # Grid
@@ -448,6 +584,16 @@ class MainWindow(QMainWindow):
 
         central.setLayout(main_layout)
 
+        self._drop_overlay = QLabel("Drop image to open", self)
+        self._drop_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._drop_overlay.setStyleSheet("""
+            background-color: rgba(20, 20, 20, 190);
+            color: white;
+            font-size: 22px;
+            font-weight: bold;
+        """)
+        self._drop_overlay.hide()
+
         ##################################################
         # Signals
         ##################################################
@@ -478,7 +624,11 @@ class MainWindow(QMainWindow):
             self.update_preview
         )
 
-        self.dithering_checkbox.stateChanged.connect(
+        self.perceptual_checkbox.stateChanged.connect(
+            self.update_preview
+        )
+
+        self.dither_method.currentTextChanged.connect(
             self.update_preview
         )
 
@@ -582,6 +732,37 @@ class MainWindow(QMainWindow):
         self.update_preview()
 
     ######################################################
+
+    @staticmethod
+    def _palette_icon(palette, width=72, height=16):
+        """A small horizontal strip sampling the palette's colors, so
+        the dropdown shows what a palette looks like, not just its
+        name."""
+
+        colors = [colour.rgb for colour in palette.colors]
+
+        if not colors:
+            return QIcon()
+
+        pixmap = QPixmap(width, height)
+        painter = QPainter(pixmap)
+
+        sample_count = min(len(colors), width)
+
+        for i in range(sample_count):
+
+            colour = colors[i * len(colors) // sample_count]
+
+            x0 = i * width // sample_count
+            x1 = (i + 1) * width // sample_count
+
+            painter.fillRect(x0, 0, max(1, x1 - x0), height, QColor(*colour))
+
+        painter.end()
+
+        return QIcon(pixmap)
+
+    ######################################################
     def load_palettes(self):
 
         self.palette_dropdown.blockSignals(True)
@@ -611,7 +792,11 @@ class MainWindow(QMainWindow):
 
         for name in self.palette_manager.names():
 
-            self.palette_dropdown.addItem(name)
+            palette = self.palette_manager.get(name)
+
+            self.palette_dropdown.addItem(
+                self._palette_icon(palette), name
+            )
 
         index = self.palette_dropdown.findText(current)
 
@@ -654,7 +839,7 @@ class MainWindow(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(
             self,
             "Open Image",
-            "",
+            self._last_open_dir(),
             IMAGE_FILE_FILTER
         )
 
@@ -666,6 +851,8 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._show_load_error(filename, e)
             return
+
+        self.settings.setValue("dirs/open", os.path.dirname(filename))
 
         self.original_label.set_image(filename)
 
@@ -706,7 +893,8 @@ class MainWindow(QMainWindow):
             enabled and automatic
         )
 
-        self.dithering_checkbox.setEnabled(enabled)
+        self.dither_method.setEnabled(enabled)
+        self.perceptual_checkbox.setEnabled(enabled)
 
         self.update_preview()
 
@@ -728,7 +916,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        dialog = ExportDialog(self)
+        dialog = ExportDialog(self, image_size=self.document.processed.size)
 
         if dialog.exec() != QDialog.Accepted:
             return
@@ -736,7 +924,7 @@ class MainWindow(QMainWindow):
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Export Image",
-            "output.png",
+            os.path.join(self._last_export_dir(), "output.png"),
             "PNG Image (*.png);;JPEG Image (*.jpg)"
         )
 
@@ -756,6 +944,8 @@ class MainWindow(QMainWindow):
                 f"Could not save the image:\n\n{filename}\n\n({e})",
             )
             return
+
+        self.settings.setValue("dirs/export", os.path.dirname(filename))
 
         self.statusBar().showMessage(
             f"Exported: {filename}"
@@ -783,19 +973,21 @@ class MainWindow(QMainWindow):
             self.palette_checkbox.isChecked()
             and self.palette_dropdown.currentText()
         ):
-
-            selected = self.palette_manager.get(
+            palette = self.palette_manager.get(
                 self.palette_dropdown.currentText()
             )
-
-            if selected is not None:
-                palette = PaletteManager.rgb_list(selected)
 
         width = self.width_slider.value()
         height = self.height_slider.value()
 
+        color_space = (
+            ColorSpace.OKLAB
+            if self.perceptual_checkbox.isChecked()
+            else ColorSpace.RGB
+        )
+
         try:
-            image = ImageProcessor.process(
+            result = ImageProcessor.process(
                 self.document.original,
                 width,
                 height,
@@ -804,7 +996,8 @@ class MainWindow(QMainWindow):
                 reduction_method=self.reduction_method.currentText(),
                 colour_count=int(self.colour_count.currentText()),
                 palette_reduction=self.palette_checkbox.isChecked(),
-                dithering=self.dithering_checkbox.isChecked(),
+                dither_method=self.dither_method.currentText(),
+                color_space=color_space,
                 show_grid=self.grid_checkbox.isChecked(),
                 cell_size=self.cell_size_slider.value(),
             )
@@ -812,6 +1005,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Could not update preview: {e}")
             return
 
-        self.document.processed = image
+        self.document.processed = result.image
+        self.document.palette_used = result.palette_used
+        self.document.pre_grid_image = result.pre_grid_image
 
-        self.processed_label.set_pil_image(image)
+        self.processed_label.set_pil_image(result.image)

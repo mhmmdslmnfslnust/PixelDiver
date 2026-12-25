@@ -3,14 +3,17 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QLabel,
 )
 
 
 class ExportDialog(QDialog):
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, image_size=(0, 0)):
 
         super().__init__(parent)
+
+        self._image_size = image_size
 
         self.setWindowTitle("Export")
 
@@ -42,6 +45,12 @@ class ExportDialog(QDialog):
             self.scale_combo
         )
 
+        self.size_label = QLabel()
+        layout.addRow("Final size:", self.size_label)
+
+        self.scale_combo.currentIndexChanged.connect(self._update_size_label)
+        self._update_size_label()
+
         buttons = QDialogButtonBox(
 
             QDialogButtonBox.Ok
@@ -55,6 +64,17 @@ class ExportDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         layout.addWidget(buttons)
+
+    ##################################################
+
+    def _update_size_label(self):
+
+        width, height = self._image_size
+        scale = self.scale()
+
+        self.size_label.setText(
+            f"{width * scale} x {height * scale} px"
+        )
 
     ##################################################
 
