@@ -20,6 +20,14 @@ Ideas and known gaps, roughly ordered by how much they'd matter to users.
 - [ ] Edge-preserving preprocessing before resizing, so fine detail survives aggressive downscaling
 - [x] Automated tests for the processing pipeline (resize/quantize/dither/export) — see `tests/`, run with `pytest`
 - [ ] macOS/Linux standalone packaging (Windows builds via PyInstaller; see `pixeldiver.spec`)
+- [x] Rearrangeable panel layout with presets (`feature/layouts-and-smart-defaults` branch)
+- [x] Settings suggestion wizard, rule-based rather than trained (`feature/layouts-and-smart-defaults` branch) — see if it's actually useful in practice, or should be dropped
+
+## Future layout/suggestion ideas
+
+- [ ] Persist the user's own free-form dock arrangement (not just the chosen preset name) across restarts
+- [ ] Let "Suggest Settings" learn from accept/reject/edit feedback over time, if that turns out to matter more than the current fixed rules
+- [ ] More layout presets if the four shipped ones don't cover real usage (e.g. a minimal single-image view)
 
 ## Known limitations
 

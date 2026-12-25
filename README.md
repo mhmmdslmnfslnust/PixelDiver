@@ -78,6 +78,8 @@ required. Drop extra palette CSVs into the `palettes` folder next to the
 * Save and reopen a project (`.diver` file) to pick up exactly where you left off: image, dimensions, palette, dithering, and grid settings.
 * Window size and last-used folders/palette remembered between sessions.
 * Keyboard shortcuts for the common actions (see the Help menu).
+* Rearrangeable panels (drag, float, resize, or tab them) with four preset layouts under View > Layout, for different workflows and screen shapes.
+* "Suggest Settings" wizard (Tools > Suggest Settings): answer what the image is for and how much detail you want, and PixelDiver fills in a starting point based on a quick look at the image — a heuristic first draft, not a trained model, explained in plain language before you apply it.
 
 ---
 
@@ -152,6 +154,33 @@ For example:
 * **40 px** → wider, less noticeable grid
 
 The final output dimensions are determined by the **Export Scale** selected during export.
+
+---
+
+## Layouts
+
+Every panel — Controls, Original Image, Processed Preview — is a dockable widget: drag it by its title bar to move it, drop it on an edge to re-dock it, drag two together to tab them, or pull one out into its own floating window. **View > Layout** offers four starting points:
+
+* **Side by Side** — the default: controls on the left, both images side by side.
+* **Stacked** — controls on the left, original above the result; useful for tall/portrait images.
+* **Compare (Tabbed)** — controls on the left, one image at a time at full size, switched with tabs; useful for focusing on one image rather than splitting attention across two.
+* **Controls on Top** — the control groups span the full width at the top, both images fill the space below; useful on a wide monitor where height matters more than width.
+
+If a panel gets lost or the window looks jumbled, **View > Panels** brings any hidden panel back, and **View > Reset Layout** restores the default arrangement.
+
+---
+
+## Suggest Settings
+
+New to PixelDiver, or not sure what Width, Colour Reduction, or Dithering should be set to for a given image? **Tools > Suggest Settings** (`Ctrl+G`) asks two quick questions — what the image is for, and how much detail you want — and fills in a starting set of controls based on that answer plus a quick look at the image (how many colors it already uses, how much fine detail it has).
+
+It explains its reasoning in plain language before you apply anything, for example:
+
+> - Size set to about 48x48px for a 'medium' detail level.
+> - Ordered (Bayer) dithering used instead of Floyd-Steinberg - it tiles into a regular pattern that reads as 'retro' rather than noisy.
+> - Using the 'gameboy' palette for an authentic limited colour set.
+
+This is a small set of hand-written rules informed by cheap image analysis, not a trained model — there's no dataset of "correct settings" to learn from, and the result is a first draft to adjust, not a guaranteed-good answer. See `docs/Decisions.md` for more on why it works this way instead of something ML-based.
 
 ---
 
