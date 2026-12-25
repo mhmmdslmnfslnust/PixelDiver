@@ -1,9 +1,12 @@
 import os
 
 from PySide6.QtCore import Qt, QTimer, QSettings
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
+    QDockWidget,
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -21,6 +24,8 @@ from PySide6.QtWidgets import (
 from ui.image_viewer import ImageViewer
 from ui.legend_dialog import ColorLegendDialog
 from ui.background_task import RenderQueue
+from ui.layout import Layout
+from ui.suggest_settings_dialog import SuggestSettingsDialog
 from models.image_document import ImageDocument
 from models import project as project_io
 
@@ -60,6 +65,11 @@ MAX_CANVAS_SIZE = 512
 
 IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
 
+# Qt's own QWIDGETSIZE_MAX, used to clear a max-width/height constraint
+# set for one layout orientation when switching to another. Not exposed
+# by PySide6, so it's hardcoded here (it's a stable, documented value).
+QWIDGETSIZE_MAX = (1 << 24) - 1
+
 ICON_PATH = asset_path("icon.png")
 
 ABOUT_TEXT = """\
@@ -95,6 +105,16 @@ knowing how much of each color you'll need for a physical recreation.</p>
 <p><b>6. Export</b> &mdash; File &gt; Export Image lets you scale the
 result up (each pixel becomes an NxN block) before saving, so you get a
 crisp, pixel-perfect file suitable for printing or sharing.</p>
+
+<p><b>Layout</b> &mdash; every panel can be dragged, floated, resized, or
+tabbed, like in Unity or Blender. View &gt; Layout offers a few preset
+arrangements, and View &gt; Reset Layout puts everything back if it gets
+jumbled.</p>
+
+<p><b>Not sure where to start?</b> &mdash; Tools &gt; Suggest Settings
+asks what the image is for and fills in a starting point based on a
+quick look at it. It's a handful of rules of thumb, not magic, so treat
+it as a first draft to tweak rather than a final answer.</p>
 """
 
 
@@ -132,8 +152,9 @@ class MainWindow(QMainWindow):
         self._render_pending = False
         self._render_generation = 0
 
-        self._create_menu()
         self._create_layout()
+        self._create_menu()
+        self._restore_layout()
         self._restore_window_geometry()
 
         self.load_palettes()
@@ -285,6 +306,7 @@ class MainWindow(QMainWindow):
 
         file_menu = self.menuBar().addMenu("File")
         palette_menu = self.menuBar().addMenu("Palette")
+        tools_menu = self.menuBar().addMenu("Tools")
         view_menu = self.menuBar().addMenu("View")
         help_menu = self.menuBar().addMenu("Help")
 
@@ -336,6 +358,14 @@ class MainWindow(QMainWindow):
         about_action = QAction("About PixelDiver", self)
         about_action.triggered.connect(self.show_about)
 
+        suggest_action = QAction("Suggest Settings...", self)
+        suggest_action.setShortcut("Ctrl+G")
+        suggest_action.setToolTip(
+            "Answer a couple of quick questions and get a starting set "
+            "of settings based on this image."
+        )
+        suggest_action.triggered.connect(self.suggest_settings_wizard)
+
         reload_palette_action.triggered.connect(self.reload_palettes)
         export_action.triggered.connect(self.export_image)
 
@@ -345,10 +375,51 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_project_action)
         file_menu.addAction(load_project_action)
         palette_menu.addAction(reload_palette_action)
+        tools_menu.addAction(suggest_action)
         view_menu.addAction(legend_action)
         file_menu.addSeparator()
         file_menu.addAction(exit_action)
         help_menu.addAction(about_action)
+
+        ##################################################
+        # View > Layout / Panels - the panels (Controls, Original
+        # Image, Processed Preview) can be dragged, floated, or tabbed
+        # like Unity's/Blender's; these menus offer a few sensible
+        # starting arrangements and a way to get any hidden panel back.
+        ##################################################
+
+        view_menu.addSeparator()
+
+        layout_menu = view_menu.addMenu("Layout")
+        layout_group = QActionGroup(self)
+        layout_group.setExclusive(True)
+
+        self._layout_actions = {}
+
+        for name in Layout.ALL:
+            action = QAction(name, self, checkable=True)
+            action.setToolTip(Layout.DESCRIPTIONS[name])
+            action.triggered.connect(
+                lambda checked, n=name: self._apply_layout(n)
+            )
+            layout_group.addAction(action)
+            layout_menu.addAction(action)
+            self._layout_actions[action] = name
+
+        panels_menu = view_menu.addMenu("Panels")
+        panels_menu.addAction(self.controls_dock.toggleViewAction())
+        panels_menu.addAction(self.original_dock.toggleViewAction())
+        panels_menu.addAction(self.processed_dock.toggleViewAction())
+
+        reset_layout_action = QAction("Reset Layout", self)
+        reset_layout_action.setToolTip(
+            "Put every panel back in its default position - handy if "
+            "a panel got lost or the window looks jumbled."
+        )
+        reset_layout_action.triggered.connect(
+            lambda: self._apply_layout(Layout.DEFAULT)
+        )
+        view_menu.addAction(reset_layout_action)
 
     ######################################################
 
@@ -385,20 +456,135 @@ class MainWindow(QMainWindow):
 
     ######################################################
 
+    def suggest_settings_wizard(self):
+
+        if self.document.original is None:
+            self.statusBar().showMessage(
+                "Open an image first, then Tools > Suggest Settings."
+            )
+            return
+
+        dialog = SuggestSettingsDialog(
+            self, self.document.original, self.palette_manager.names()
+        )
+
+        if dialog.exec() != QDialog.Accepted or dialog.result_settings is None:
+            return
+
+        settings = dialog.result_settings
+
+        self.resize_method.setCurrentText(settings["resize_method"])
+        self.palette_checkbox.setChecked(settings["palette_reduction"])
+        self.reduction_method.setCurrentText(settings["reduction_method"])
+
+        if settings["palette_name"]:
+            index = self.palette_dropdown.findText(settings["palette_name"])
+            if index >= 0:
+                self.palette_dropdown.setCurrentIndex(index)
+
+        self.colour_count.setCurrentText(str(settings["colour_count"]))
+        self.perceptual_checkbox.setChecked(settings["perceptual_matching"])
+        self.dither_method.setCurrentText(settings["dither_method"])
+        self.grid_checkbox.setChecked(settings["show_grid"])
+
+        self._set_dimensions(settings["width"], settings["height"])
+
+        # Re-syncs every control's enabled state for the new values, and
+        # schedules a render reflecting all of them together.
+        self.reduction_method_changed()
+
+        self.statusBar().showMessage("Suggested settings applied.")
+
+    ######################################################
+
     def _create_layout(self):
 
-        central = QWidget()
-        self.setCentralWidget(central)
+        self._build_controls_panel()
+        self._build_image_panels()
+        self._build_docks()
 
-        main_layout = QHBoxLayout()
+        self._drop_overlay = QLabel("Drop image to open", self)
+        self._drop_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._drop_overlay.setStyleSheet("""
+            background-color: rgba(20, 20, 20, 190);
+            color: white;
+            font-size: 22px;
+            font-weight: bold;
+        """)
+        self._drop_overlay.hide()
 
         ##################################################
-        # Sidebar
+        # Signals
         ##################################################
 
+        self.width_slider.valueChanged.connect(self._width_changed)
+        self.width_spin.valueChanged.connect(self._width_changed)
+
+        self.height_slider.valueChanged.connect(self._height_changed)
+        self.height_spin.valueChanged.connect(self._height_changed)
+
+        self.reduction_method.currentTextChanged.connect(
+            self.reduction_method_changed
+        )
+
+        self.colour_count.currentTextChanged.connect(
+            self.update_preview
+        )
+
+        self.resize_method.currentTextChanged.connect(
+            self.update_preview
+        )
+
+        self.palette_checkbox.stateChanged.connect(
+            self.palette_reduction_changed
+        )
+
+        self.palette_dropdown.currentTextChanged.connect(
+            self.update_preview
+        )
+
+        self.perceptual_checkbox.stateChanged.connect(
+            self.update_preview
+        )
+
+        self.dither_method.currentTextChanged.connect(
+            self.update_preview
+        )
+
+        self.grid_checkbox.stateChanged.connect(
+            self.update_preview
+        )
+
+        self.cell_size_slider.valueChanged.connect(
+            self.cell_size_changed
+        )
+
+    ######################################################
+    # Controls panel: built from QGroupBox sections inside a QBoxLayout
+    # whose direction (top-to-bottom for a sidebar, left-to-right for a
+    # top bar) is switched per layout preset - see _set_controls_orientation.
+    ######################################################
+
+    def _build_controls_panel(self):
+
+        self._controls_box_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+
+        self._controls_box_layout.addWidget(self._build_resize_group())
+        self._controls_box_layout.addWidget(self._build_colour_group())
+        self._controls_box_layout.addWidget(self._build_dither_group())
+        self._controls_box_layout.addWidget(self._build_grid_group())
+        self._controls_box_layout.addStretch()
+
+        self.controls_panel = QWidget()
+        self.controls_panel.setLayout(self._controls_box_layout)
+
+    ######################################################
+
+    def _build_resize_group(self):
+
+        group = QGroupBox("Resize")
         controls = QVBoxLayout()
-
-        controls.addWidget(QLabel("<h2>Resize</h2>"))
+        group.setLayout(controls)
 
         controls.addWidget(QLabel("Width"))
 
@@ -470,13 +656,17 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.resize_method)
 
-        ####################################################
-        # COLOUR REDUCTION
-        ####################################################
+        controls.addStretch()
 
-        controls.addSpacing(20)
+        return group
 
-        controls.addWidget(QLabel("Colour Reduction"))
+    ######################################################
+
+    def _build_colour_group(self):
+
+        group = QGroupBox("Colour Reduction")
+        controls = QVBoxLayout()
+        group.setLayout(controls)
 
         self.reduction_method = QComboBox()
 
@@ -531,12 +721,6 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.colour_count)
 
-        controls.addStretch()
-
-        ##################################################
-        # Palette
-        ##################################################
-
         controls.addSpacing(20)
 
         self.palette_checkbox = QCheckBox(
@@ -567,11 +751,17 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.perceptual_checkbox)
 
-        ##################################################
-        # Dithering
-        ##################################################
+        controls.addStretch()
 
-        controls.addWidget(QLabel("Dithering"))
+        return group
+
+    ######################################################
+
+    def _build_dither_group(self):
+
+        group = QGroupBox("Dithering")
+        controls = QVBoxLayout()
+        group.setLayout(controls)
 
         self.dither_method = QComboBox()
         self.dither_method.addItems(list(DitherMethod.ALL))
@@ -584,13 +774,17 @@ class MainWindow(QMainWindow):
 
         controls.addWidget(self.dither_method)
 
-        ##################################################
-        # Grid
-        ##################################################
+        controls.addStretch()
 
-        controls.addSpacing(20)
+        return group
 
-        controls.addWidget(QLabel("Grid"))
+    ######################################################
+
+    def _build_grid_group(self):
+
+        group = QGroupBox("Grid")
+        controls = QVBoxLayout()
+        group.setLayout(controls)
 
         self.grid_checkbox = QCheckBox("Show Grid")
         self.grid_checkbox.setToolTip(
@@ -621,84 +815,128 @@ class MainWindow(QMainWindow):
 
         controls.addStretch()
 
-        sidebar = QWidget()
-        sidebar.setMaximumWidth(260)
-        sidebar.setLayout(controls)
+        return group
 
-        ##################################################
-        # Images
-        ##################################################
+    ######################################################
+    # Controls panel orientation: a vertical sidebar in most layouts,
+    # a horizontal strip for the "Controls on Top" layout. QBoxLayout
+    # lets the direction change without rebuilding or reparenting any
+    # of the group boxes.
+    ######################################################
 
-        images = QHBoxLayout()
+    def _set_controls_orientation(self, vertical):
+
+        if vertical:
+            self._controls_box_layout.setDirection(
+                QBoxLayout.Direction.TopToBottom
+            )
+            self.controls_panel.setMaximumWidth(260)
+            self.controls_panel.setMaximumHeight(QWIDGETSIZE_MAX)
+        else:
+            self._controls_box_layout.setDirection(
+                QBoxLayout.Direction.LeftToRight
+            )
+            self.controls_panel.setMaximumWidth(QWIDGETSIZE_MAX)
+            self.controls_panel.setMaximumHeight(230)
+
+    ######################################################
+    # Image panels
+    ######################################################
+
+    def _build_image_panels(self):
 
         self.original_label = ImageViewer("Original Image")
         self.processed_label = ImageViewer("Processed Preview")
 
-        images.addWidget(self.original_label)
-        images.addWidget(self.processed_label)
+    ######################################################
+    # Dock widgets: wrapping the controls panel and both image panels
+    # in QDockWidgets (instead of a fixed layout) lets the window be
+    # rearranged like Unity's/Blender's panel system - dragged into new
+    # positions, floated, tabbed, or hidden - rather than only offering
+    # the one arrangement the app shipped with. _apply_layout then
+    # arranges them into a handful of sensible starting points.
+    ######################################################
 
-        ##################################################
+    def _build_docks(self):
 
-        main_layout.addWidget(sidebar)
-        main_layout.addLayout(images)
+        self.setDockNestingEnabled(True)
 
-        central.setLayout(main_layout)
+        self.controls_dock = QDockWidget("Controls", self)
+        self.controls_dock.setObjectName("dock_controls")
+        self.controls_dock.setWidget(self.controls_panel)
 
-        self._drop_overlay = QLabel("Drop image to open", self)
-        self._drop_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._drop_overlay.setStyleSheet("""
-            background-color: rgba(20, 20, 20, 190);
-            color: white;
-            font-size: 22px;
-            font-weight: bold;
-        """)
-        self._drop_overlay.hide()
+        self.original_dock = QDockWidget("Original Image", self)
+        self.original_dock.setObjectName("dock_original")
+        self.original_dock.setWidget(self.original_label)
 
-        ##################################################
-        # Signals
-        ##################################################
+        self.processed_dock = QDockWidget("Processed Preview", self)
+        self.processed_dock.setObjectName("dock_processed")
+        self.processed_dock.setWidget(self.processed_label)
 
-        self.width_slider.valueChanged.connect(self._width_changed)
-        self.width_spin.valueChanged.connect(self._width_changed)
+    ######################################################
+    # Layout presets
+    ######################################################
 
-        self.height_slider.valueChanged.connect(self._height_changed)
-        self.height_spin.valueChanged.connect(self._height_changed)
+    def _apply_layout(self, name):
 
-        self.reduction_method.currentTextChanged.connect(
-            self.reduction_method_changed
-        )
+        for dock in (
+            self.controls_dock, self.original_dock, self.processed_dock
+        ):
+            self.removeDockWidget(dock)
+            dock.setFloating(False)
+            dock.show()
 
-        self.colour_count.currentTextChanged.connect(
-            self.update_preview
-        )
+        if name == Layout.STACKED:
 
-        self.resize_method.currentTextChanged.connect(
-            self.update_preview
-        )
+            self._set_controls_orientation(vertical=True)
+            self.addDockWidget(Qt.LeftDockWidgetArea, self.controls_dock)
+            self.addDockWidget(Qt.RightDockWidgetArea, self.original_dock)
+            self.splitDockWidget(
+                self.original_dock, self.processed_dock, Qt.Vertical
+            )
 
-        self.palette_checkbox.stateChanged.connect(
-            self.palette_reduction_changed
-        )
+        elif name == Layout.COMPARE_TABS:
 
-        self.palette_dropdown.currentTextChanged.connect(
-            self.update_preview
-        )
+            self._set_controls_orientation(vertical=True)
+            self.addDockWidget(Qt.LeftDockWidgetArea, self.controls_dock)
+            self.addDockWidget(Qt.RightDockWidgetArea, self.original_dock)
+            self.tabifyDockWidget(self.original_dock, self.processed_dock)
+            self.processed_dock.raise_()
 
-        self.perceptual_checkbox.stateChanged.connect(
-            self.update_preview
-        )
+        elif name == Layout.CONTROLS_ON_TOP:
 
-        self.dither_method.currentTextChanged.connect(
-            self.update_preview
-        )
+            self._set_controls_orientation(vertical=False)
+            self.addDockWidget(Qt.TopDockWidgetArea, self.controls_dock)
+            self.addDockWidget(Qt.BottomDockWidgetArea, self.original_dock)
+            self.splitDockWidget(
+                self.original_dock, self.processed_dock, Qt.Horizontal
+            )
 
-        self.grid_checkbox.stateChanged.connect(
-            self.update_preview
-        )
+        else:  # Layout.SIDE_BY_SIDE (the default)
 
-        self.cell_size_slider.valueChanged.connect(
-            self.cell_size_changed
-        )
+            self._set_controls_orientation(vertical=True)
+            self.addDockWidget(Qt.LeftDockWidgetArea, self.controls_dock)
+            self.addDockWidget(Qt.RightDockWidgetArea, self.original_dock)
+            self.splitDockWidget(
+                self.original_dock, self.processed_dock, Qt.Horizontal
+            )
+
+        self._current_layout = name
+        self.settings.setValue("ui/layout", name)
+
+        for action, layout_name in self._layout_actions.items():
+            action.setChecked(layout_name == name)
+
+    ######################################################
+
+    def _restore_layout(self):
+
+        name = self.settings.value("ui/layout", Layout.DEFAULT)
+
+        if name not in Layout.ALL:
+            name = Layout.DEFAULT
+
+        self._apply_layout(name)
 
     ######################################################
     # Width / height - slider and spin box stay in sync, and
