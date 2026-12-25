@@ -3,8 +3,9 @@ import os
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 from ui.main_window import MainWindow
+from app_paths import asset_path
 
-ICON_PATH = os.path.join("assets", "icon.png")
+ICON_PATH = asset_path("icon.png")
 
 
 def main():

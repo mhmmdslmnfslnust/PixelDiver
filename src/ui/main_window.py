@@ -32,6 +32,7 @@ from processing.color_space import ColorSpace
 from processing.color_stats import compute_usage
 from export.image_exporter import ImageExporter
 from ui.export_dialog import ExportDialog
+from app_paths import asset_path, palettes_dir
 
 
 # How long to wait, after the last control change, before the preview is
@@ -45,7 +46,7 @@ MAX_LEGEND_COLORS = 512
 
 IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
 
-ICON_PATH = os.path.join("assets", "icon.png")
+ICON_PATH = asset_path("icon.png")
 
 ABOUT_TEXT = """\
 <h3>PixelDiver</h3>
@@ -818,7 +819,7 @@ class MainWindow(QMainWindow):
 
         self.palette_manager.palettes.clear()
 
-        palette_folder = "palettes"
+        palette_folder = palettes_dir()
 
         if os.path.isdir(palette_folder):
 
