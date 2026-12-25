@@ -8,9 +8,12 @@
 import { ColorSpace } from "../processing/colorSpace";
 import { computeUsage } from "../processing/colorStats";
 import { loadBundledPalettes, loadPaletteFromFile, type Palette } from "../processing/palette";
+import { isPyEngineReady, preloadPyEngine, processViaPython } from "../processing/pyEngine";
 import { parseProject, serializeProject, downloadFile, type ProjectState } from "../processing/project";
 import { processImage, type ProcessResult } from "../processing/processor";
-import { ControlsPanel } from "./controlsPanel";
+import type { RgbaBuffer } from "../processing/quantizer";
+import { ReductionMethod } from "../processing/reductionMethod";
+import { ControlsPanel, type ControlValues } from "./controlsPanel";
 import { ExportDialog } from "./exportDialog";
 import { ImageViewer } from "./imageViewer";
 import { ALL_LAYOUTS, LayoutManager, type LayoutValue } from "./layoutManager";
@@ -68,6 +71,23 @@ function el<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
+function decodeBase64PngToBuffer(base64: string): Promise<RgbaBuffer> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      resolve({ data, width: canvas.width, height: canvas.height });
+    };
+    img.onerror = () => reject(new Error("Could not decode the Python engine's result image."));
+    img.src = `data:image/png;base64,${base64}`;
+  });
+}
+
 export class App {
   private readonly controls = new ControlsPanel();
   private readonly originalViewer = new ImageViewer(el("original-canvas"), el("original-panel").querySelector(".canvas-scroll")!);
@@ -86,6 +106,7 @@ export class App {
 
   private lastResult: ProcessResult | null = null;
   private renderTimer: number | undefined;
+  private renderGeneration = 0;
 
   async init(): Promise<void> {
     initTheme();
@@ -104,6 +125,16 @@ export class App {
     this.wirePanelTabs();
 
     this.setStatus("Ready - open an image to begin (Open Image, or drag a file in)");
+
+    // Loads the real Python engine in the background for exact
+    // desktop-identical results. Never blocks the page: the fast JS
+    // engine above is already fully usable, and renderNow() switches
+    // to this transparently once (and only if) it becomes ready.
+    preloadPyEngine()
+      .then(() => this.scheduleRender())
+      .catch(() => {
+        /* Stays on the JS engine - already fully functional. */
+      });
   }
 
   //////////////////////////////////////////////////////////////////
@@ -265,31 +296,29 @@ export class App {
 
   private scheduleRender(): void {
     window.clearTimeout(this.renderTimer);
-    this.renderTimer = window.setTimeout(() => this.renderNow(), PREVIEW_DEBOUNCE_MS);
+    this.renderTimer = window.setTimeout(() => void this.renderNow(), PREVIEW_DEBOUNCE_MS);
   }
 
-  private renderNow(): void {
+  private async renderNow(): Promise<void> {
     if (!this.sourceImage) return;
 
+    const generation = ++this.renderGeneration;
     const values = this.controls.getValues();
-    const palette = values.paletteReduction && values.paletteName ? (this.palettes.get(values.paletteName) ?? null) : null;
-    const colorSpace = values.perceptualMatching ? ColorSpace.OKLAB : ColorSpace.RGB;
+    const usePython = isPyEngineReady();
 
-    this.setStatus("Processing...");
+    this.setStatus(usePython ? "Processing (exact desktop-match engine)..." : "Processing...");
 
-    const result = processImage(this.sourceImage, this.sourceWidth, this.sourceHeight, {
-      width: values.width,
-      height: values.height,
-      resizeMethod: values.resizeMethod,
-      palette,
-      reductionMethod: values.reductionMethod,
-      colourCount: values.colourCount,
-      ditherMethod: values.ditherMethod,
-      colorSpace,
-      showGrid: values.showGrid,
-      cellSize: values.cellSize,
-      paletteReduction: values.paletteReduction,
-    });
+    let result: ProcessResult;
+    try {
+      result = usePython ? await this.renderViaPython(values) : this.renderViaJs(values);
+    } catch (error) {
+      if (generation === this.renderGeneration) this.setStatus(`Could not update preview: ${error}`);
+      return;
+    }
+
+    // A newer render started (settings changed again) while this one
+    // was in flight - its result is stale, so it's dropped.
+    if (generation !== this.renderGeneration) return;
 
     this.lastResult = result;
 
@@ -303,6 +332,70 @@ export class App {
     this.processedViewer.setSource(canvas, result.buffer.width, result.buffer.height);
 
     this.setStatus("");
+  }
+
+  private renderViaJs(values: ControlValues): ProcessResult {
+    const palette = values.paletteReduction && values.paletteName ? (this.palettes.get(values.paletteName) ?? null) : null;
+    const colorSpace = values.perceptualMatching ? ColorSpace.OKLAB : ColorSpace.RGB;
+
+    return processImage(this.sourceImage!, this.sourceWidth, this.sourceHeight, {
+      width: values.width,
+      height: values.height,
+      resizeMethod: values.resizeMethod,
+      palette,
+      reductionMethod: values.reductionMethod,
+      colourCount: values.colourCount,
+      ditherMethod: values.ditherMethod,
+      colorSpace,
+      showGrid: values.showGrid,
+      cellSize: values.cellSize,
+      paletteReduction: values.paletteReduction,
+    });
+  }
+
+  /** Same pipeline, but run by the real Python/Pillow code via Pyodide
+   * (public/pyWorker.js), for byte-identical results with the desktop
+   * app instead of the JS reimplementation's approximations (resize
+   * kernels, Median Cut/Octree). Only called once isPyEngineReady(). */
+  private async renderViaPython(values: ControlValues): Promise<ProcessResult> {
+    const sourceCanvas = document.createElement("canvas");
+    sourceCanvas.width = this.sourceWidth;
+    sourceCanvas.height = this.sourceHeight;
+    sourceCanvas.getContext("2d")!.drawImage(this.sourceImage!, 0, 0);
+    const imageB64 = sourceCanvas.toDataURL("image/png").split(",")[1];
+
+    const useCustomPalette = values.paletteReduction && values.reductionMethod === ReductionMethod.CUSTOM_PALETTE && values.paletteName;
+    const paletteColors = useCustomPalette
+      ? (this.palettes.get(values.paletteName)?.colors.map((c) => ({ name: c.name, code: c.code, rgb: c.rgb })) ?? null)
+      : null;
+
+    const pyResult = await processViaPython(imageB64, {
+      width: values.width,
+      height: values.height,
+      resizeMethod: values.resizeMethod,
+      paletteColors,
+      reductionMethod: values.reductionMethod,
+      colourCount: values.colourCount,
+      ditherMethod: values.ditherMethod,
+      colorSpace: values.perceptualMatching ? ColorSpace.OKLAB : ColorSpace.RGB,
+      showGrid: values.showGrid,
+      cellSize: values.cellSize,
+      paletteReduction: values.paletteReduction,
+    });
+
+    const [buffer, preGridBuffer] = await Promise.all([
+      decodeBase64PngToBuffer(pyResult.imageB64),
+      decodeBase64PngToBuffer(pyResult.preGridImageB64),
+    ]);
+
+    const paletteUsed: Palette | null = pyResult.paletteUsed
+      ? {
+          name: values.paletteName || `Automatic (${values.colourCount})`,
+          colors: pyResult.paletteUsed.map((c, i) => ({ id: i + 1, name: c.name, code: c.code, rgb: c.rgb })),
+        }
+      : null;
+
+    return { buffer, preGridBuffer, paletteUsed };
   }
 
   //////////////////////////////////////////////////////////////////

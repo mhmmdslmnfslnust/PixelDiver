@@ -1,8 +1,8 @@
 # PixelDiver Web
 
-A client-side, in-browser rewrite of PixelDiver's full feature set: open an image, resize it, reduce its colors (custom palette or automatic Median Cut/Octree, with optional dithering and perceptual Oklab matching), overlay a grid, see a colour legend, and export the result - all in plain TypeScript, no server and no Python runtime.
+A client-side, in-browser version of PixelDiver's full feature set: open an image, resize it, reduce its colors (custom palette or automatic Median Cut/Octree, with optional dithering and perceptual Oklab matching), overlay a grid, see a colour legend, and export the result.
 
-This is a sibling to the desktop app, not a replacement for it: both live in this one repository (`src/` for desktop, `web/` for this), sharing the same algorithms re-implemented for the platform each runs on. See `../docs/Decisions.md` for why client-side TypeScript was chosen over running the desktop app's actual Python in-browser (Pyodide).
+This is a sibling to the desktop app, not a replacement for it: both live in this one repository (`src/` for desktop, `web/` for this). The page loads instantly on a fast TypeScript reimplementation of the pipeline, then silently loads the desktop app's *actual* Python code in the background (via [Pyodide](https://pyodide.org), a Python runtime compiled to WebAssembly) and switches over to it automatically once it's ready - so results become byte-identical to the desktop app without the first paint ever waiting on a ~10-12MB one-time download. See "The Python engine" below, and `../docs/Decisions.md` for the full rationale.
 
 ## Running it locally
 
@@ -31,10 +31,16 @@ This is a fully static site (just `dist/` after `npm run build`) - any static ho
 
 No environment variables, database, or backend of any kind are needed - everything (including the bundled palettes) is served as static files.
 
+## The Python engine
+
+`public/pyengine/` holds the actual desktop Python files (`scripts/sync-pyengine.mjs` copies them verbatim from `../src/` before every `dev`/`build`, so there's one source of truth - never hand-edit anything under `public/pyengine/processing/` or `public/pyengine/models/`, it's overwritten on the next run) plus one hand-written file, `engine.py`, a thin wrapper that decodes a base64 PNG, calls the real `ImageProcessor.process`, and encodes the result back to base64 PNG + JSON metadata.
+
+`public/pyWorker.js` runs that engine in a background Worker (so the page's main thread is never blocked while a slow dither loop runs, the same reason the desktop app has `RenderQueue`): it `importScripts()`s Pyodide from a CDN, `loadPackage(["numpy", "Pillow"])`, writes the synced `.py` files into Pyodide's in-memory filesystem, and imports `engine`. It's a plain static file rather than a Vite-bundled module, specifically so `importScripts` (only available to *classic* Workers) behaves identically in `dev` and `build`.
+
+`src/processing/pyEngine.ts` is the main-thread handle: `preloadPyEngine()` starts that Worker loading in the background the moment the app starts (never awaited, so it can't delay anything), and `isPyEngineReady()` tells the renderer in `app.ts` when it's safe to start routing frames through `processViaPython()` instead of the JS pipeline. Until then - and forever, if the download fails or the browser can't run WASM - the JS pipeline keeps working exactly as before.
+
 ## What's different from the desktop app, and why
 
 - **Project files embed the image.** The desktop app's `.diver` project files store a path to the source image on disk, since the file is expected to still be there later. A browser has no such stable path, so a web project file embeds the image itself as a data URL - a single file that reproduces its result anywhere, which is arguably a nicer property than the desktop format has.
 - **Layouts are fixed presets, not freely-dockable panels.** The desktop app's Controls/Original/Processed panels can be dragged, floated, and tabbed arbitrarily (`QDockWidget`). Recreating that exact freeform docking in a browser would mean pulling in a heavy docking library for a feature whose actual value - a handful of sensible arrangements - is fully captured by the four preset layouts, which are implemented here as plain CSS Grid classes.
-- **Resize methods are approximated, not pixel-identical.** The Canvas API doesn't expose Pillow's exact Nearest/Bilinear/Bicubic/Lanczos kernels. "Nearest" is exact (smoothing simply disabled); the other three map to increasing `imageSmoothingQuality` levels, which is the closest approximation available without hand-writing resampling kernels.
-- **Median Cut and Octree are hand-implemented**, since Pillow's C implementations aren't available in a browser. They follow the same well-known algorithms and give comparable results, but won't be byte-identical to the desktop app's output for the same image.
-- **No background thread.** The desktop app moves rendering off the UI thread because CPython's per-pixel dithering loops are slow enough to freeze the window. Plain JavaScript runs the same kind of loop fast enough that, at the 512×512 working-canvas cap, it wasn't worth the added complexity of a Web Worker - a debounced synchronous render is simpler and still feels instant.
+- **The JS resize/palette approximations only show up before the Python engine finishes loading.** The Canvas API doesn't expose Pillow's exact resize kernels, and the hand-implemented Median Cut/Octree in `autoPalette.ts` won't be byte-identical to Pillow's. Once `pyWorker.js` is ready (typically a few seconds after the page loads, in the background), every render goes through the real `ImageProcessor.process` instead, and these approximations stop mattering.

@@ -12,6 +12,15 @@ dist
 dist-ssr
 *.local
 
+# Python engine files synced from ../src/ by scripts/sync-pyengine.mjs -
+# regenerated automatically before dev/build, so they aren't duplicated
+# in git (engine.py itself has no desktop counterpart, so it stays
+# tracked). __pycache__ can appear here when testing engine.py directly
+# with a local CPython interpreter.
+public/pyengine/processing/
+public/pyengine/models/
+__pycache__/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
