@@ -23,5 +23,5 @@ Ideas and known gaps, roughly ordered by how much they'd matter to users.
 
 ## Known limitations
 
-- Working canvas is capped at 300x300px for interactive responsiveness (see `Decisions.md`); export scaling is the intended way to reach larger final resolutions.
+- Working canvas is capped at 512x512px, mainly to keep dithered-preview turnaround reasonable (see `Decisions.md`); export scaling is the intended way to reach larger final resolutions.
 - Floyd-Steinberg and Atkinson dithering are per-pixel Python loops (error diffusion is inherently sequential) and run in a background thread so the UI stays responsive, but are still noticeably slower than the vectorized non-dithered/ordered-dithered paths on large palettes.

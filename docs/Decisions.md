@@ -28,9 +28,9 @@ The default (non-dithered) color-reduction path computes every pixel's nearest p
 
 ---
 
-## 300×300 working-canvas cap
+## Working-canvas cap: 512×512, not 300×300
 
-The resize sliders cap at 300px per side. This keeps interactive editing responsive (the full pipeline reruns on nearly every change) and matches the project's focus on small, hand-traceable pixel art rather than large-scale image editing. Final output resolution is controlled separately via the export scale factor.
+The resize sliders originally capped at 300px per side, reasoned as "keeps interactive editing responsive." That reasoning stopped being quite true once rendering moved to a background thread (see the render-queue decision below) — the UI no longer freezes during a slow render regardless of canvas size. What the cap is actually protecting against now is *turnaround time*: Floyd–Steinberg/Atkinson dithering is a sequential per-pixel loop, and benchmarking showed it scales roughly with pixel count squared (256-color palette: ~3s at 300×300, ~12s at 500×500, ~65s at 1000×1000). 512 was picked to keep the worst case in the "a few seconds, status bar says so" range instead of "watch a progress indicator for a minute," while still raising the ceiling noticeably for users who want more detail (larger color-by-number charts, bigger cross-stitch patterns) than 300px allowed. Final output resolution beyond this is still controlled separately via the export scale factor, which enlarges pixels without re-running the pipeline.
 
 ---
 

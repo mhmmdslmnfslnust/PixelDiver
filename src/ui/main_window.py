@@ -44,6 +44,20 @@ PREVIEW_DEBOUNCE_MS = 120
 # (and building a table that large would be slow), so it's refused.
 MAX_LEGEND_COLORS = 512
 
+# The working canvas (the Width/Height controls, not the export scale) is
+# capped here rather than left unbounded. Rendering runs off the UI thread
+# now, so this is no longer about keeping the window from freezing - it's
+# about keeping a *live* preview, well, live: Floyd-Steinberg/Atkinson
+# dithering is an inherently sequential per-pixel loop, and benchmarks
+# show it scales roughly with pixel count squared (e.g. a 256-color
+# palette: ~3s at 300x300, ~12s at 500x500, ~65s at 1000x1000). 512 keeps
+# worst-case dithered renders in the "a few seconds, status bar says so"
+# range rather than the "watch a progress bar for a minute" range. This
+# limit is about the pixel-art grid you're designing, not your final
+# output size - export scale (File > Export Image) enlarges the result
+# afterwards without re-running the pipeline.
+MAX_CANVAS_SIZE = 512
+
 IMAGE_FILE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
 
 ICON_PATH = asset_path("icon.png")
@@ -391,11 +405,11 @@ class MainWindow(QMainWindow):
         width_row = QHBoxLayout()
 
         self.width_slider = QSlider(Qt.Horizontal)
-        self.width_slider.setRange(5, 300)
+        self.width_slider.setRange(5, MAX_CANVAS_SIZE)
         self.width_slider.setValue(50)
 
         self.width_spin = QSpinBox()
-        self.width_spin.setRange(5, 300)
+        self.width_spin.setRange(5, MAX_CANVAS_SIZE)
         self.width_spin.setValue(50)
         self.width_spin.setSuffix(" px")
         self.width_spin.setToolTip("Output width, in pixels.")
@@ -412,11 +426,11 @@ class MainWindow(QMainWindow):
         height_row = QHBoxLayout()
 
         self.height_slider = QSlider(Qt.Horizontal)
-        self.height_slider.setRange(5, 300)
+        self.height_slider.setRange(5, MAX_CANVAS_SIZE)
         self.height_slider.setValue(50)
 
         self.height_spin = QSpinBox()
-        self.height_spin.setRange(5, 300)
+        self.height_spin.setRange(5, MAX_CANVAS_SIZE)
         self.height_spin.setValue(50)
         self.height_spin.setSuffix(" px")
         self.height_spin.setToolTip("Output height, in pixels.")
@@ -693,7 +707,7 @@ class MainWindow(QMainWindow):
     ######################################################
 
     @staticmethod
-    def _fit_to_canvas(width, height, max_size=300):
+    def _fit_to_canvas(width, height, max_size=MAX_CANVAS_SIZE):
         """Scales (width, height) down to fit within max_size on both
         sides, preserving aspect ratio (never upscales)."""
 
@@ -742,7 +756,7 @@ class MainWindow(QMainWindow):
 
         if self.lock_ratio.isChecked():
 
-            height = max(5, min(round(value / self.aspect_ratio), 300))
+            height = max(5, min(round(value / self.aspect_ratio), MAX_CANVAS_SIZE))
 
             self.height_slider.blockSignals(True)
             self.height_spin.blockSignals(True)
@@ -766,7 +780,7 @@ class MainWindow(QMainWindow):
 
         if self.lock_ratio.isChecked():
 
-            width = max(5, min(round(value * self.aspect_ratio), 300))
+            width = max(5, min(round(value * self.aspect_ratio), MAX_CANVAS_SIZE))
 
             self.width_slider.blockSignals(True)
             self.width_spin.blockSignals(True)
@@ -1218,7 +1232,16 @@ class MainWindow(QMainWindow):
                 cell_size=cell_size,
             )
 
-        self.statusBar().showMessage("Processing...")
+        slow_dither = dither_method in (
+            DitherMethod.FLOYD_STEINBERG, DitherMethod.ATKINSON
+        )
+        if slow_dither and width * height > 300 * 300:
+            self.statusBar().showMessage(
+                "Processing... (large canvas + dithering can take a "
+                "few seconds)"
+            )
+        else:
+            self.statusBar().showMessage("Processing...")
 
         self._preview_queue.submit(
             work,
