@@ -1,3 +1,14 @@
 # docs
 
 __pycache__/
+
+# I thought these should be excluded too
+assets/*
+!assets/icon.png
+!assets/icon.ico
+exports
+
+# PyInstaller build output
+build/
+dist/
+*.spec.bak

@@ -1,13 +1,7 @@
 import csv
-from models.palette import Palette, PaletteColor
 import os
 
-
-class Palette:
-
-    def __init__(self, name, colors):
-        self.name = name
-        self.colors = colors
+from models.palette import Palette, PaletteColor
 
 
 class PaletteManager:
@@ -87,14 +81,3 @@ class PaletteManager:
         )[0]
 
         return Palette(name, colors)
-
-    @staticmethod
-    def rgb_list(palette):
-
-        return [
-
-            color.rgb
-
-            for color in palette.colors
-
-        ]
