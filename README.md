@@ -52,26 +52,32 @@ On Windows, `run_pixeldiver.bat` does the same thing; on macOS/Linux, use
 The app's **Help > About PixelDiver** menu has a short walkthrough of the
 workflow below if you'd rather learn it from inside the app.
 
+### Windows standalone build
+
+If you don't want to install Python, grab the packaged `PixelDiver.exe` build
+(see [Packaging](#packaging) below for how it's produced) — no dependencies
+required. Drop extra palette CSVs into the `palettes` folder next to the
+`.exe` to make them show up in the app.
+
 ---
 
 ## Current Features
 
-* Load common image formats.
-* Resize images to custom pixel dimensions, via sliders or direct numeric input.
-* Preserve the original aspect ratio.
+* Load common image formats; open via file dialog, command line, or drag-and-drop.
+* Resize images to custom pixel dimensions, via sliders or direct numeric input, with aspect ratio preserved.
 * Multiple image resizing algorithms.
-* Automatic color reduction using:
-
-  * Median Cut
-  * Octree
-* Reduce images using custom color palettes.
-* Load palettes from CSV files.
-* Reload palettes without restarting the application.
-* Optional Floyd–Steinberg dithering.
+* Automatic color reduction using Median Cut or Octree.
+* Reduce images using custom color palettes, loaded from CSV files and editable without restarting the app.
+* Several built-in palettes (Game Boy, PICO-8, grayscale, and more) alongside your own.
+* Multiple dithering algorithms: Floyd–Steinberg, Atkinson, and ordered (Bayer 2x2/4x4).
+* Perceptual (Oklab) color matching as an alternative to plain RGB distance, for results closer to human color perception.
+* Color usage legend: a breakdown of how many pixels use each palette color, with CSV export — handy for physical media with a limited supply of each color.
 * Optional grid overlay for drawing or tracing artwork.
-* Pixel-perfect image export with configurable scaling.
-* Command-line support for opening images directly.
-* Drag-and-drop support for opening images.
+* Pixel-perfect image export with configurable scaling, run in the background so the UI stays responsive.
+* Zoom and pan on both the original and processed image previews.
+* Save and reopen a project (`.diver` file) to pick up exactly where you left off: image, dimensions, palette, dithering, and grid settings.
+* Window size and last-used folders/palette remembered between sessions.
+* Keyboard shortcuts for the common actions (see the Help menu).
 
 ---
 
@@ -153,15 +159,40 @@ The final output dimensions are determined by the **Export Scale** selected duri
 
 Some ideas currently being explored include:
 
-* Automatic palette generation improvements
-* Additional color reduction techniques
-* More dithering algorithms
-* Better palette management tools
-* Improved printing workflow
-* Export templates for printable pixel art
+* A color picker for building/editing a custom palette from inside the app
+* Better palette management tools (rename, duplicate, delete, reorder from the UI)
+* Improved printing workflow and export templates for printable pixel art
+* k-means as an alternative automatic palette generation algorithm
 * General image quality improvements
 
+See `docs/TODO.md` for the fuller, prioritized list.
+
 These ideas are experimental and may change as the project evolves.
+
+---
+
+## Testing
+
+PixelDiver has a pytest suite covering the image-processing pipeline (resizing, quantization, dithering, color stats, project save/load, export). A GitHub Actions workflow runs it on every push and pull request.
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+---
+
+## Packaging
+
+A standalone Windows build is produced with [PyInstaller](https://pyinstaller.org/):
+
+```bash
+pip install pyinstaller
+pyinstaller --clean pixeldiver.spec
+python scripts/collect_dist.py
+```
+
+This produces `dist/PixelDiver.exe` plus an editable `dist/palettes/` folder, ready to zip up and share — no Python installation required to run it.
 
 ---
 

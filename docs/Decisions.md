@@ -24,10 +24,28 @@ Every control used to reprocess the full image immediately on change, which made
 
 ## Nearest-color quantization is vectorized with numpy
 
-The default (non-dithered) color-reduction path computes every pixel's nearest palette color as a single matrix operation instead of a Python loop with a nested palette scan. This is the main cost in the pipeline for larger palettes, so it's the one path worth optimizing; Floyd–Steinberg dithering is left as a straightforward per-pixel loop since error diffusion is inherently sequential.
+The default (non-dithered) color-reduction path computes every pixel's nearest palette color as a single matrix operation instead of a Python loop with a nested palette scan. This is the main cost in the pipeline for larger palettes, so it's the one path worth optimizing; Floyd–Steinberg and Atkinson dithering are left as per-pixel loops since error diffusion is inherently sequential.
 
 ---
 
 ## 300×300 working-canvas cap
 
 The resize sliders cap at 300px per side. This keeps interactive editing responsive (the full pipeline reruns on nearly every change) and matches the project's focus on small, hand-traceable pixel art rather than large-scale image editing. Final output resolution is controlled separately via the export scale factor.
+
+---
+
+## Oklab lookups pick numpy vs. plain Python by palette size
+
+Adding Oklab as an alternative color space to plain RGB meant every per-pixel nearest-color lookup now runs an Oklab conversion first. Doing that conversion with numpy for a single pixel at a time was *slower* than the old RGB path, because numpy's per-call overhead dominates at that scale — the opposite of the win vectorization gives on a whole image at once. Benchmarking across palette sizes found numpy only starts winning past roughly 24 colors, so `_palette_lookup`/`_nearest_in_space` in `quantizer.py` dispatch to a pure-Python scalar Oklab conversion below that threshold and a numpy broadcast above it. Worst case (256-color Floyd–Steinberg) dropped from ~15s to ~5s on a 300×300 image after this fix.
+
+---
+
+## Rendering runs on a single persistent background thread, not one thread per job
+
+Dithered/large-palette renders are slow enough to freeze the UI if run on the main thread, so they're dispatched to a worker. The first attempt spun up a new `QThread` per render and tore it down via `deleteLater` when done; this segfaulted under rapid, overlapping dispatch (e.g. a debounce timer firing while a previous render's teardown was still in flight). The fix was `RenderQueue`: one `QThread` created once and kept alive for the app's lifetime, with jobs and results passed across it via Qt signals instead of creating/destroying thread objects. No thread lifecycle churn, no segfault.
+
+---
+
+## Asset and palette paths resolve relative to the running app, not the current directory
+
+`assets/icon.png` and `palettes/*.csv` used to be looked up as bare relative paths, which only worked when launched from the project root. This breaks for a packaged executable run from an arbitrary folder. `app_paths.py` now resolves bundled assets against the PyInstaller extraction directory (`sys._MEIPASS` under `--onefile`, falling back to the project root in dev) and resolves the palettes folder against the directory holding the running executable (or the project root in dev) — so a packaged build still lets users drop their own CSVs in next to the `.exe` without rebuilding.
