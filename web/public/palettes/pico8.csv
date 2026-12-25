@@ -1,0 +1,17 @@
+ID,Name,Code,R,G,B
+1,Black,P00,0,0,0
+2,Dark Blue,P01,29,43,83
+3,Dark Purple,P02,126,37,83
+4,Dark Green,P03,0,135,81
+5,Brown,P04,171,82,54
+6,Dark Gray,P05,95,87,79
+7,Light Gray,P06,194,195,199
+8,White,P07,255,241,232
+9,Red,P08,255,0,77
+10,Orange,P09,255,163,0
+11,Yellow,P10,255,236,39
+12,Green,P11,0,228,54
+13,Blue,P12,41,173,255
+14,Indigo,P13,131,118,156
+15,Pink,P14,255,119,168
+16,Peach,P15,255,204,170

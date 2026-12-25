@@ -75,3 +75,9 @@ The ask behind this feature was real: a new user has no way to know that, say, F
 - `ui/dock_layout.py` — `DockLayoutManager`, which owns the three `QDockWidget`s and the four layout presets' arrangement logic. `MainWindow` still decides *when* a layout change happens (menu actions, settings persistence) but no longer *how* docks get placed.
 
 What stayed in `MainWindow` on purpose: menu construction, drag-and-drop, project save/load, and render-dispatch orchestration. These are legitimately the top-level controller's job — gluing the other pieces together — rather than a sign the split didn't go far enough. The alternative (e.g. a separate "project controller" class) would trade one coordinating file for two, without actually making either easier to reason about.
+
+---
+
+## The web app is a client-side TypeScript rewrite, not Python-in-browser
+
+`src/processing/` is already Qt-free (see "Pure-Python UI, Pillow for image work" above), which made running the actual desktop code in a browser via Pyodide look tempting. It was rejected: Pyodide still needs a full UI rewrite regardless (none of the Qt widgets run in a browser), so the only thing it would have saved is reimplementing ~1050 lines of plain Pillow/numpy math in TypeScript — at the cost of a 30MB+ Python runtime download just to run that math, and losing the ability to deploy as a static site. A straight TypeScript rewrite of the same algorithms, using the Canvas API for pixel access, costs the one-time translation effort but ends up as an ordinary static site any free host can serve. `web/README.md` lists the handful of places the result is an approximation rather than a byte-identical port (resize kernels, Median Cut/Octree, no freeform docking) and why each one was an acceptable trade rather than an oversight.

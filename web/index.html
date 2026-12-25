@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PixelDiver</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="top-bar">
+        <h1>PixelDiver</h1>
+
+        <input id="open-image-input" type="file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden />
+        <button id="open-image-btn" title="Open an image to convert into pixel art.">Open Image</button>
+        <button id="export-btn" title="Save the processed preview, optionally scaled up.">Export Image</button>
+
+        <span class="divider"></span>
+
+        <input id="load-project-input" type="file" accept=".diver.json,.json" hidden />
+        <button id="save-project-btn" title="Save every current setting (and the image) to a project file.">Save Project</button>
+        <button id="load-project-btn" title="Load a project file and re-open its image with its settings.">Open Project</button>
+
+        <span class="divider"></span>
+
+        <input id="load-palette-input" type="file" accept=".csv" hidden />
+        <button id="load-palette-btn" title="Add a custom palette from a CSV file (Name,Code,R,G,B).">Add Palette...</button>
+
+        <span class="divider"></span>
+
+        <button id="legend-btn" title="List every color used in the processed image, with a pixel count for each.">Colour Legend</button>
+        <button id="suggest-btn" title="Answer a couple of quick questions and get a starting set of settings based on this image.">Suggest Settings</button>
+
+        <span class="divider"></span>
+
+        <label for="layout-select" class="layout-label">Layout</label>
+        <select id="layout-select" title="Rearrange the Controls/Original/Processed panels."></select>
+
+        <span class="spacer"></span>
+
+        <button id="about-btn">About</button>
+      </header>
+
+      <div id="layout-root" class="layout-side-by-side">
+        <aside id="controls-panel">
+          <fieldset>
+            <legend>Resize</legend>
+
+            <label for="width-input">Width</label>
+            <div class="slider-row">
+              <input id="width-slider" type="range" min="5" max="512" value="50" />
+              <input id="width-input" type="number" min="5" max="512" value="50" />
+              <span class="unit">px</span>
+            </div>
+
+            <label for="height-input">Height</label>
+            <div class="slider-row">
+              <input id="height-slider" type="range" min="5" max="512" value="50" />
+              <input id="height-input" type="number" min="5" max="512" value="50" />
+              <span class="unit">px</span>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="lock-ratio" type="checkbox" checked />
+              Lock Aspect Ratio
+            </label>
+
+            <label for="resize-method">Resize Method</label>
+            <select id="resize-method"></select>
+          </fieldset>
+
+          <fieldset>
+            <legend>Colour Reduction</legend>
+
+            <label for="reduction-method">Method</label>
+            <select id="reduction-method"></select>
+
+            <label for="colour-count">Colours</label>
+            <select id="colour-count"></select>
+
+            <label class="checkbox-row">
+              <input id="palette-checkbox" type="checkbox" />
+              Enable Palette Reduction
+            </label>
+
+            <label for="palette-dropdown">Custom Palette</label>
+            <select id="palette-dropdown"></select>
+
+            <label class="checkbox-row">
+              <input id="perceptual-checkbox" type="checkbox" />
+              Perceptual Colour Matching (Oklab)
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Dithering</legend>
+            <select id="dither-method"></select>
+          </fieldset>
+
+          <fieldset>
+            <legend>Grid</legend>
+
+            <label class="checkbox-row">
+              <input id="grid-checkbox" type="checkbox" />
+              Show Grid
+            </label>
+
+            <label for="cell-size-slider">Cell Size</label>
+            <div class="slider-row">
+              <input id="cell-size-slider" type="range" min="5" max="40" value="20" />
+              <span id="cell-size-label" class="unit">20 px</span>
+            </div>
+          </fieldset>
+        </aside>
+
+        <div id="original-panel" class="image-panel">
+          <div class="panel-title">Original Image</div>
+          <div class="panel-tab-buttons">
+            <button class="panel-tab-btn active" data-panel="original">Original</button>
+            <button class="panel-tab-btn" data-panel="processed">Processed</button>
+          </div>
+          <div class="canvas-scroll">
+            <canvas id="original-canvas"></canvas>
+          </div>
+          <div id="original-empty" class="empty-hint">Drop an image here, or use File &gt; Open Image</div>
+        </div>
+
+        <div id="processed-panel" class="image-panel">
+          <div class="panel-title">Processed Preview</div>
+          <div class="canvas-scroll">
+            <canvas id="processed-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <footer id="status-bar">Ready - open an image to begin (File &gt; Open, or drag a file in)</footer>
+
+      <div id="drop-overlay">Drop image to open</div>
+    </div>
+
+    <dialog id="legend-dialog">
+      <h2>Colour Legend</h2>
+      <p id="legend-summary" class="hint"></p>
+      <div id="legend-body"></div>
+      <div class="dialog-actions">
+        <button id="legend-export">Export as CSV...</button>
+        <button data-close="legend-dialog">Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="suggest-dialog">
+      <h2>Suggest Settings</h2>
+      <p class="hint">
+        Answer two quick questions and PixelDiver will suggest starting settings based on your image. It's a best
+        guess from a handful of simple rules, not magic - tweak anything afterward.
+      </p>
+
+      <label for="suggest-goal">What's this for?</label>
+      <select id="suggest-goal"></select>
+
+      <label for="suggest-detail">How much detail do you want?</label>
+      <select id="suggest-detail"></select>
+
+      <div class="dialog-actions">
+        <button id="suggest-compute">Suggest Settings</button>
+      </div>
+
+      <div id="suggest-explanation" class="hint"></div>
+
+      <div class="dialog-actions">
+        <button data-close="suggest-dialog">Cancel</button>
+        <button id="suggest-apply" disabled>Apply</button>
+      </div>
+    </dialog>
+
+    <dialog id="export-dialog">
+      <h2>Export Image</h2>
+      <label for="export-scale">Scale</label>
+      <select id="export-scale"></select>
+      <p id="export-size-label"></p>
+      <div class="dialog-actions">
+        <button data-close="export-dialog">Cancel</button>
+        <button id="export-confirm">Export</button>
+      </div>
+    </dialog>
+
+    <dialog id="about-dialog">
+      <h2>About PixelDiver</h2>
+      <div id="about-body"></div>
+      <button data-close="about-dialog">Close</button>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
