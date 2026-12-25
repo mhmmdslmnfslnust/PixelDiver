@@ -20,8 +20,8 @@ Ideas and known gaps, roughly ordered by how much they'd matter to users.
 - [ ] Edge-preserving preprocessing before resizing, so fine detail survives aggressive downscaling
 - [x] Automated tests for the processing pipeline (resize/quantize/dither/export) — see `tests/`, run with `pytest`
 - [ ] macOS/Linux standalone packaging (Windows builds via PyInstaller; see `pixeldiver.spec`)
-- [x] Rearrangeable panel layout with presets (`feature/layouts-and-smart-defaults` branch)
-- [x] Settings suggestion wizard, rule-based rather than trained (`feature/layouts-and-smart-defaults` branch) — see if it's actually useful in practice, or should be dropped
+- [x] Rearrangeable panel layout with presets (View > Layout)
+- [x] Settings suggestion wizard, rule-based rather than trained (Tools > Suggest Settings)
 
 ## Future layout/suggestion ideas
 

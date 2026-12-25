@@ -6,6 +6,8 @@ Originally created to help convert images into artwork that could be recreated w
 
 The application focuses on providing a clean, lightweight workflow while exposing powerful options for resizing, color reduction, dithering, and exporting.
 
+**[See it in action: a visual tour with screenshots →](docs/Demo.md)**
+
 ---
 
 ## Motivation
